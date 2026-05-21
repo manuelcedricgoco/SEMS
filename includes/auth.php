@@ -904,7 +904,11 @@ $post_club     = $_POST['club_id']   ?? '';
                                 </span>
                                 <input type="file" id="profileImg" name="profile_image" accept="image/*" required onchange="handleImageSelect(this)">
                             </label>
-                            <p class="upload-size-notice"><i class="fa-solid fa-circle-info"></i> Max 2MB per image (server limit)</p>
+<p class="upload-size-notice"><i class="fa-solid fa-circle-info"></i> Max 2MB per image (server limit)</p>
+<p style="font-size:11.5px;color:#b45309;background:rgba(245,158,11,0.07);border:1px solid rgba(245,158,11,0.2);border-radius:10px;padding:7px 12px;margin-top:5px;line-height:1.5;">
+    <i class="fa-solid fa-face-smile" style="margin-right:5px;color:#d97706;"></i>
+    <strong>Tip:</strong> Make sure your face is clearly visible — this photo will be used for identity verification during events.
+</p>
                         </div>
 
                         <button type="submit" name="register" class="btn-primary">

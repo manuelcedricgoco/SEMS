@@ -662,7 +662,7 @@
             input.value = "";
             preview.classList.remove("show");
             container.classList.remove("has-image");
-            fileText.innerHTML = "Click to upload photo<br><small>JPG, PNG (Max 2MB)</small>";
+fileText.innerHTML = "Click to upload photo<br><small>JPG, PNG (Max 2MB) — face must be clearly visible</small>";
             return;
         }
         const reader = new FileReader();
@@ -699,7 +699,7 @@
             const shortName = truncateName(input.files[0].name, 28);
             fileText.innerHTML =
                 '<span class="filename-display" style="color:#6366f1;font-weight:600;">' +
-                shortName + '</span><br><small>Click to change</small>';
+shortName + '</span><br><small>Click to change &nbsp;·&nbsp; face must be clearly visible</small>';
         };
         reader.readAsDataURL(input.files[0]);
     }
