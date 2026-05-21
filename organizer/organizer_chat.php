@@ -58,10 +58,11 @@ if (!empty($profile['profile_image'])) {
 }
 
 // ── Org / club info ───────────────────────────────────────────
+// FIX: Also fetch c.logo AS club_logo so club logos display correctly
 $ctxStmt = $pdo->prepare("
     SELECT u.org_id, u.club_id, u.dept_id,
            o.org_name, o.scope AS org_scope, o.logo AS org_logo,
-           c.club_name
+           c.club_name, c.logo AS club_logo
     FROM users u
     LEFT JOIN organizations o ON u.org_id  = o.org_id
     LEFT JOIN clubs         c ON u.club_id = c.club_id
@@ -72,15 +73,17 @@ $ctx = $ctxStmt->fetch(PDO::FETCH_ASSOC) ?: [];
 
 $orgName     = $ctx['org_name']  ?? ($ctx['club_name'] ?? 'Organizer');
 $orgType     = !empty($ctx['org_name']) ? 'Organization' : (!empty($ctx['club_name']) ? 'Club' : 'Staff');
-$orgLogo     = $ctx['org_logo'] ?? null;
+
+// FIX: Use org logo if available, otherwise fall back to club logo
+$logoBlob    = !empty($ctx['org_logo']) ? $ctx['org_logo'] : ($ctx['club_logo'] ?? null);
 $hasOrgLogo  = false;
 $orgLogoData = '';
 $orgMime     = 'image/jpeg';
-if (!empty($orgLogo)) {
+if (!empty($logoBlob)) {
     $fi = new finfo(FILEINFO_MIME_TYPE);
-    $dt = $fi->buffer($orgLogo);
+    $dt = $fi->buffer($logoBlob);
     if ($dt && strpos($dt, 'image/') === 0) $orgMime = $dt;
-    $orgLogoData = base64_encode($orgLogo);
+    $orgLogoData = base64_encode($logoBlob);
     $hasOrgLogo  = true;
 }
 
@@ -233,8 +236,8 @@ if (!empty($ctx['org_name']) && ($ctx['org_scope'] ?? '') === 'dept') {
            class="nav-link active flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors"
            aria-current="page">
             <span class="icon-wrap w-8 h-8 rounded-lg bg-rose-100 dark:bg-rose-900/40 text-rose-500 dark:text-rose-400 flex items-center justify-center text-sm">
-    <i class="fas fa-comments"></i>
-</span>
+                <i class="fas fa-comments"></i>
+            </span>
             Messages
             <span id="sidebarBadge"
                   class="ml-auto text-[11px] bg-brand-500 text-white px-1.5 py-0.5 rounded-full font-semibold hidden"></span>
@@ -243,8 +246,8 @@ if (!empty($ctx['org_name']) && ($ctx['org_scope'] ?? '') === 'dept') {
         <a href="/organizer/organizer_admin_chat.php"
            class="nav-link flex items-center gap-3 px-3 py-2.5 rounded-xl font-medium text-sm">
             <span class="icon-wrap w-8 h-8 rounded-lg bg-indigo-100 dark:bg-indigo-900/40 text-indigo-500 dark:text-indigo-400 flex items-center justify-center text-sm">
-    <i class="fas fa-user-shield"></i>
-</span>
+                <i class="fas fa-user-shield"></i>
+            </span>
             Admin Messages
             <span id="adminBadge" class="ml-auto hidden text-[10px] font-bold bg-brand-500 text-white rounded-full px-1.5 py-0.5"></span>
         </a>
@@ -264,7 +267,6 @@ if (!empty($ctx['org_name']) && ($ctx['org_scope'] ?? '') === 'dept') {
                 <i class="fas fa-right-from-bracket"></i>
             </span>Logout
         </a>
-
     </div>
 </aside>
 
@@ -296,7 +298,6 @@ if (!empty($ctx['org_name']) && ($ctx['org_scope'] ?? '') === 'dept') {
                     <i id="themeIcon" class="fas fa-moon text-sm"></i>
                 </button>
 
-                <!-- Name + position + avatar — mirrors organizer_qrscan.php header -->
                 <div class="flex items-center gap-2.5 pl-2 sm:pl-3 border-l border-gray-200 dark:border-gray-700">
                     <div class="hidden sm:block text-right leading-tight">
                         <p class="text-sm font-semibold text-gray-900 dark:text-white"><?= htmlspecialchars($fullName) ?></p>
@@ -383,7 +384,6 @@ if (!empty($ctx['org_name']) && ($ctx['org_scope'] ?? '') === 'dept') {
 
                 <!-- Input bar -->
                 <div class="input-bar border-t border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-                    <!-- Attach button -->
                     <button class="attach-btn" onclick="triggerFileInput()" title="Send file or image">
                         <i class="fas fa-paperclip"></i>
                     </button>
@@ -407,7 +407,6 @@ if (!empty($ctx['org_name']) && ($ctx['org_scope'] ?? '') === 'dept') {
 </div><!-- /main wrapper -->
 
 <script>
-    /* ── Bootstrap data ── */
     const SEMS_CHAT = {
         myId:   <?= json_encode($uid) ?>,
         myName: <?= json_encode($fullName) ?>,
@@ -415,7 +414,6 @@ if (!empty($ctx['org_name']) && ($ctx['org_scope'] ?? '') === 'dept') {
         apiUrl: '../includes/chat_api.php',
     };
 
-    /* ── Sidebar ── */
     function openSidebar() {
         document.getElementById('sidebar').style.transform = 'translateX(0)';
         document.getElementById('sb-overlay').classList.add('show');
@@ -426,7 +424,6 @@ if (!empty($ctx['org_name']) && ($ctx['org_scope'] ?? '') === 'dept') {
         document.getElementById('sb-overlay').classList.remove('show');
     }
 
-    /* ── Dark mode ── */
     function toggleTheme() {
         const html = document.documentElement;
         const icon = document.getElementById('themeIcon');

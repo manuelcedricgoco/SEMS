@@ -58,10 +58,11 @@ if (!empty($profile['profile_image'])) {
 }
 
 // ── Org / club ─────────────────────────────────────────────────
+// FIX: Also fetch c.logo AS club_logo so club logos display correctly
 $ctxStmt = $pdo->prepare("
     SELECT u.org_id, u.club_id,
            o.org_name, o.scope AS org_scope, o.logo AS org_logo,
-           c.club_name
+           c.club_name, c.logo AS club_logo
     FROM users u
     LEFT JOIN organizations o ON u.org_id  = o.org_id
     LEFT JOIN clubs         c ON u.club_id = c.club_id
@@ -72,14 +73,17 @@ $ctx = $ctxStmt->fetch(PDO::FETCH_ASSOC) ?: [];
 
 $orgName    = $ctx['org_name']  ?? ($ctx['club_name'] ?? 'Organizer');
 $orgType    = !empty($ctx['org_name']) ? 'Organization' : (!empty($ctx['club_name']) ? 'Club' : 'Staff');
-$hasOrgLogo = false;
+
+// FIX: Use org logo if available, otherwise fall back to club logo
+$logoBlob    = !empty($ctx['org_logo']) ? $ctx['org_logo'] : ($ctx['club_logo'] ?? null);
+$hasOrgLogo  = false;
 $orgLogoData = '';
 $orgMime     = 'image/jpeg';
-if (!empty($ctx['org_logo'])) {
+if (!empty($logoBlob)) {
     $fi = new finfo(FILEINFO_MIME_TYPE);
-    $dt = $fi->buffer($ctx['org_logo']);
+    $dt = $fi->buffer($logoBlob);
     if ($dt && strpos($dt, 'image/') === 0) $orgMime = $dt;
-    $orgLogoData = base64_encode($ctx['org_logo']);
+    $orgLogoData = base64_encode($logoBlob);
     $hasOrgLogo  = true;
 }
 ?>
