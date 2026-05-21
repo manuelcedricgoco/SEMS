@@ -149,18 +149,41 @@ $myEvents = $stmt->fetchColumn();
 
 /* =============================================================================
  * CLEANUP
+ * Registrations must never surface for:
+ *   • orphaned events  (event row deleted entirely from DB)
+ *   • rejected events  (permanently refused — registrations are meaningless)
+ *
+ * NOTE: We intentionally do NOT delete registrations for archived
+ * (deleted_at IS NOT NULL) or pending events.  Those are hidden at query
+ * time via the event_visibility_guard below, so they reappear automatically
+ * if the event is later un-archived or re-approved by the admin.
  * ============================================================================= */
 try {
+    // 1. Orphaned registrations — event row no longer exists
     $pdo->exec("DELETE FROM registrations WHERE NOT EXISTS (
         SELECT 1 FROM events e WHERE e.event_id = registrations.event_id
     )");
 } catch (Exception $e) {}
 
 try {
+    // 2. Rejected events — permanent refusal; safe to purge
     $pdo->exec("DELETE r FROM registrations r
                 JOIN events e ON r.event_id = e.event_id
                 WHERE e.status = 'rejected'");
 } catch (Exception $e) {}
+
+/* =============================================================================
+ * event_visibility_guard
+ * ─────────────────────────────────────────────────────────────────────────────
+ * A registration row is only shown when ALL three conditions hold:
+ *   1. e.status      = 'approved'      → not pending, not rejected
+ *   2. e.deleted_at  IS NULL           → not archived / soft-deleted
+ *
+ * This guard is applied to EVERY query that surfaces registrations so that
+ * toggling an event back to pending or archiving it immediately hides all
+ * related registrations without touching the DB rows.
+ * ============================================================================= */
+const EVENT_VISIBILITY_GUARD = "e.status = 'approved' AND e.deleted_at IS NULL";
 
 /* =============================================================================
  * PAGINATION
@@ -179,10 +202,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cancel_reg'])) {
         $delParams = [$regId];
         $delWhere  = buildOrgEventWhere('e', $uid, $myOrgId, $myClubId, $delParams);
 
+        // Also enforce the visibility guard so organizers cannot cancel
+        // registrations for archived or still-pending events via a crafted POST.
         $del = $pdo->prepare("
             DELETE r FROM registrations r
             JOIN events e ON r.event_id = e.event_id
-            WHERE r.reg_id = ? AND $delWhere
+            WHERE r.reg_id = ?
+              AND $delWhere
+              AND " . EVENT_VISIBILITY_GUARD . "
         ");
         $del->execute($delParams);
     }
@@ -193,6 +220,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cancel_reg'])) {
 
 /* =============================================================================
  * FETCH REGISTRATIONS
+ * Only events that are admin-approved AND not archived are included.
  * ============================================================================= */
 $rq1Params = [];
 $rq1Where  = buildOrgEventWhere('e', $uid, $myOrgId, $myClubId, $rq1Params);
@@ -202,6 +230,7 @@ $rq2Where  = buildOrgEventWhere('e', $uid, $myOrgId, $myClubId, $rq2Params);
 $regQ = $pdo->prepare("
     SELECT * FROM (
 
+        -- ── Branch 1: manual registrations ──────────────────────────────────
         SELECT
             r.reg_id,
             e.title             AS event_title,
@@ -226,11 +255,13 @@ $regQ = $pdo->prepare("
         LEFT JOIN student_qr_codes qr ON qr.user_id = u.user_id
         LEFT JOIN attendance a     ON a.event_id  = r.event_id AND a.user_id = r.user_id
         WHERE $rq1Where
+          -- event_visibility_guard: approved + not archived
           AND e.status     = 'approved'
           AND e.deleted_at IS NULL
 
         UNION ALL
 
+        -- ── Branch 2: auto-enrolled (restricted dept events) ─────────────────
         SELECT
             NULL                AS reg_id,
             e.title             AS event_title,
@@ -256,6 +287,7 @@ $regQ = $pdo->prepare("
         LEFT JOIN attendance a     ON a.event_id  = e.event_id AND a.user_id = u.user_id
         LEFT JOIN registrations r  ON r.event_id  = e.event_id AND r.user_id = u.user_id
         WHERE $rq2Where
+          -- event_visibility_guard: approved + not archived
           AND e.status        = 'approved'
           AND e.deleted_at    IS NULL
           AND e.is_restricted = 1
@@ -291,6 +323,7 @@ unset($reg);
 
 /* =============================================================================
  * TOTAL COUNT
+ * Same event_visibility_guard applied — count must match what is displayed.
  * ============================================================================= */
 $cq1Params = [];
 $cq1Where  = buildOrgEventWhere('e', $uid, $myOrgId, $myClubId, $cq1Params);
@@ -303,6 +336,7 @@ $countQ = $pdo->prepare("
         JOIN events e ON r.event_id = e.event_id
         JOIN users  u ON r.user_id  = u.user_id AND u.role = 'student'
         WHERE $cq1Where
+          -- event_visibility_guard
           AND e.status     = 'approved'
           AND e.deleted_at IS NULL
 
@@ -313,6 +347,7 @@ $countQ = $pdo->prepare("
         JOIN users u              ON u.dept_id   = ed.dept_id AND u.role = 'student'
         LEFT JOIN registrations r ON r.event_id  = e.event_id AND r.user_id = u.user_id
         WHERE $cq2Where
+          -- event_visibility_guard
           AND e.status        = 'approved'
           AND e.deleted_at    IS NULL
           AND e.is_restricted = 1
@@ -711,7 +746,7 @@ $gradients = [
                     </div>
                     <h3 class="font-semibold text-gray-700 dark:text-gray-300 mb-2">No registrations yet</h3>
                     <p class="text-sm text-gray-400 mb-6 max-w-sm mx-auto">
-                        Students will appear here once they register for your events.
+                        Students will appear here once they register for your approved events.
                     </p>
                     <a href="/organizer/organizer_event.php"
                        class="inline-flex items-center gap-2 px-5 py-2.5 bg-brand-500 hover:bg-brand-600

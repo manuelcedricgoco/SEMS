@@ -674,11 +674,12 @@ $absentPct  = $totalAtt > 0 ? round($absentCount  / $totalAtt * 100) : 0;
 
                                         <!-- Proof thumb -->
                                         <?php if ($hasProof): ?>
-                                            <img src="/images/proof-placeholder.png"
-                                                 class="proof-thumb w-7 h-7"
-                                                 onclick="openProofLightbox(<?= $attId ?>, this)"
-                                                 data-loaded="0"
-                                                 title="View proof photo">
+                                            <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='6' fill='%23f3f4f6'/%3E%3Cpath d='M8 28l8-10 5 6.5 4-5 7 8.5H8z' fill='%23d1d5db'/%3E%3Ccircle cx='28' cy='15' r='3' fill='%23d1d5db'/%3E%3C/svg%3E"
+     class="proof-thumb w-7 h-7"
+     onclick="openProofLightbox(<?= $attId ?>, this)"
+     data-loaded="0"
+     onerror="this.style.opacity='0.3'"
+     title="View proof photo">
                                         <?php endif; ?>
 
                                         <!-- Actions -->
@@ -820,10 +821,13 @@ $absentPct  = $totalAtt > 0 ? round($absentCount  / $totalAtt * 100) : 0;
 
                                     <td class="px-5 py-4 col-proof">
                                         <?php if ($hasProof): ?>
-                                            <img src="/images/proof-placeholder.png" alt="Proof"
-                                                 class="proof-thumb" loading="lazy"
-                                                 onclick="openProofLightbox(<?= $rec['attendance_id'] ?>, this)"
-                                                 data-loaded="0" title="Click to view proof photo">
+                                            <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='40' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='6' fill='%23f3f4f6'/%3E%3Cpath d='M8 28l8-10 5 6.5 4-5 7 8.5H8z' fill='%23d1d5db'/%3E%3Ccircle cx='28' cy='15' r='3' fill='%23d1d5db'/%3E%3C/svg%3E"
+     alt="Proof"
+     class="proof-thumb" loading="lazy"
+     onclick="openProofLightbox(<?= $rec['attendance_id'] ?>, this)"
+     data-loaded="0"
+     onerror="this.style.opacity='0.3'"
+     title="Click to view proof photo">
                                         <?php else: ?>
                                             <span class="proof-placeholder bg-gray-100 dark:bg-gray-700 text-gray-300 dark:text-gray-600" title="No proof image">
                                                 <i class="fas fa-image text-sm"></i>
@@ -1198,6 +1202,71 @@ $absentPct  = $totalAtt > 0 ? round($absentCount  / $totalAtt * 100) : 0;
 
     })();
     </script>
+
+    <!-- AUTO-LOAD PROOF THUMBNAILS as they scroll into view -->
+<script>
+(function () {
+    document.addEventListener('DOMContentLoaded', function () {
+        var thumbs = document.querySelectorAll('.proof-thumb[data-loaded="0"]');
+        if (!thumbs.length) return;
+
+        /* Extract attendance ID from the onclick attribute */
+        function _attId(thumb) {
+            var oc = thumb.getAttribute('onclick') || '';
+            var m  = oc.match(/openProofLightbox\((\d+)/);
+            return m ? m[1] : null;
+        }
+
+        /* Loading state: dim thumb while fetching */
+        function _setLoading(thumb, on) {
+            thumb.style.opacity  = on ? '0.4' : '1';
+            thumb.style.transition = 'opacity .25s';
+        }
+
+        var inFlight = new Set(); // prevent duplicate fetches
+
+        var observer = new IntersectionObserver(function (entries) {
+            entries.forEach(function (entry) {
+                if (!entry.isIntersecting) return;
+
+                var thumb = entry.target;
+                if (thumb.dataset.loaded === '1') { observer.unobserve(thumb); return; }
+
+                var id = _attId(thumb);
+                if (!id || inFlight.has(id)) return;
+
+                observer.unobserve(thumb);
+                inFlight.add(id);
+                _setLoading(thumb, true);
+
+                fetch('?action=get_proof&id=' + id)
+                    .then(function (r) { return r.json(); })
+                    .then(function (data) {
+                        if (data.success) {
+                            /* Update EVERY thumb that shares this attendance ID
+                               (mobile card + desktop table both have one) */
+                            document.querySelectorAll(
+                                '.proof-thumb[onclick*="openProofLightbox(' + id + ',"]'
+                            ).forEach(function (t) {
+                                t.src            = data.src;
+                                t.dataset.loaded = '1';
+                                _setLoading(t, false);
+                            });
+                        } else {
+                            _setLoading(thumb, false);
+                        }
+                    })
+                    .catch(function () { _setLoading(thumb, false); })
+                    .finally(function () { inFlight.delete(id); });
+            });
+        }, {
+            rootMargin: '120px'   /* start loading 120px before thumb enters viewport */
+        });
+
+        thumbs.forEach(function (t) { observer.observe(t); });
+    });
+})();
+</script>
 
     <script src="/js/fraud_detection.js"></script>
 
