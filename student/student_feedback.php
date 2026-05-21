@@ -69,7 +69,7 @@ $deptOrgMap = [
     'BS Financial Management'          => 'Junior Financial Managers Society',
     'BS Operational Management'        => 'Junior Operations Executive Society',
 ];
-$universalOrgs  = ['Supreme Student Government', 'Library Student Council'];
+$universalOrgs = ['Supreme Students Government', 'Library Student Council'];
 $allowedOrgNames = $universalOrgs;
 if ($studentDeptName && isset($deptOrgMap[$studentDeptName])) {
     $allowedOrgNames[] = $deptOrgMap[$studentDeptName];
