@@ -715,7 +715,7 @@ $post_club     = $_POST['club_id']   ?? '';
                         </div>
 
                         <div id="adminKeyWrap" class="role-field hidden-field">
-                            <div class="field-label">Admin Secret Key <span style="color:#94a3b8;font-weight:400;text-transform:none;">(Optional)</span></div>
+                            <div class="field-label">Admin Secret Key <span style="color:#94a3b8;font-weight:400;text-transform:none;"></span></div>
                             <div class="input-wrap">
                                 <span class="icon"><i class="fa-solid fa-key"></i></span>
                                 <input type="password" name="admin_code" id="adminCodeInput" placeholder="Enter secret key if provided" autocomplete="new-password">
