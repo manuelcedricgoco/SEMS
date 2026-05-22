@@ -42,6 +42,13 @@ if ($orgClubRow && (!empty($orgClubRow['org_deleted']) || !empty($orgClubRow['cl
 }
 
 $uid = (int) $_SESSION['user_id'];
+
+// ── INSERTION 1: Notification bell setup ─────────────────────
+require_once '../includes/notif_bell.php';         // notification bell component
+$notif_list  = notif_fetch($pdo, $uid);            // fetch unread for this student
+$notif_count = count($notif_list);
+// ── /INSERTION 1 ─────────────────────────────────────────────
+
 $now = date('Y-m-d H:i:s');
 
 // ── STUDENT NAME ─────────────────────────────────────────────
@@ -395,6 +402,9 @@ foreach ($events as $e) {
       <span class="brand-name" style="font-size:.9rem;">SEMS</span>
     </div>
     <div class="topbar-spacer"></div>
+    <!-- INSERTION 2: Notification Bell (mobile) -->
+    <?php echo notif_bell_html($notif_list); ?>
+    <!-- /Notification Bell -->
     <button class="icon-btn" id="darkToggleMobile" onclick="toggleDark()" aria-label="Toggle dark mode">
       <i data-lucide="sun"  style="width:15px;height:15px;display:none;" id="sunIconM"></i>
       <i data-lucide="moon" style="width:15px;height:15px;"              id="moonIconM"></i>
@@ -420,6 +430,9 @@ foreach ($events as $e) {
         <p class="page-sub">Here's your activity overview for this semester.</p>
       </div>
       <div style="display:flex;align-items:center;gap:.625rem;padding-top:.25rem;flex-shrink:0;">
+        <!-- INSERTION 3: Notification Bell (desktop) -->
+        <?php echo notif_bell_html($notif_list); ?>
+        <!-- /Notification Bell -->
         <button class="icon-btn" id="darkToggle" onclick="toggleDark()" aria-label="Toggle dark mode" style="display:none;">
           <i data-lucide="sun"  style="width:15px;height:15px;display:none;" id="sunIcon"></i>
           <i data-lucide="moon" style="width:15px;height:15px;"              id="moonIcon"></i>
@@ -889,6 +902,12 @@ foreach ($events as $e) {
       totalEvents:    <?= $totalEvents ?>
     };
   </script>
+  <!-- INSERTION 4: Notification bell styles & scripts -->
+  <?php
+  echo notif_bell_styles();   // injects <style id="nb-styles">
+  echo notif_bell_scripts($notif_list);// injects <script id="nb-scripts">
+  ?>
+  <!-- /Insertion 4 -->
   <script src="/js/student_dashboard.js"></script>
 
 </body>

@@ -192,18 +192,41 @@ $page    = isset($_GET['page']) ? max(1, (int)$_GET['page']) : 1;
 $perPage = 10;
 $offset  = ($page - 1) * $perPage;
 
+
+/* =============================================================================
+ * organizer_tracking.php  — CHANGED SECTION ONLY
+ * Replace the existing "POST ACTION: Cancel Registration" block with this.
+ * ============================================================================= */
+
 /* =============================================================================
  * POST ACTION: Cancel Registration
+ * ─────────────────────────────────────────────────────────────────────────────
+ * CHANGE: Before deleting the row we snapshot the student's user_id and the
+ * event title so we can write a notification after the delete succeeds.
  * ============================================================================= */
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cancel_reg'])) {
-    $regId = (int)$_POST['reg_id'];
+    $regId = (int) $_POST['reg_id'];
 
     if ($regId > 0) {
+
+        // ── 1. Snapshot the row BEFORE deleting so we can notify the student ──
+        $snap = null;
+        try {
+            $snapStmt = $pdo->prepare("
+                SELECT r.user_id, e.title AS event_title
+                FROM registrations r
+                JOIN events e ON r.event_id = e.event_id
+                WHERE r.reg_id = ?
+                LIMIT 1
+            ");
+            $snapStmt->execute([$regId]);
+            $snap = $snapStmt->fetch(PDO::FETCH_ASSOC);
+        } catch (Exception $e) { /* non-fatal */ }
+
+        // ── 2. Perform the actual delete (unchanged logic) ────────────────────
         $delParams = [$regId];
         $delWhere  = buildOrgEventWhere('e', $uid, $myOrgId, $myClubId, $delParams);
 
-        // Also enforce the visibility guard so organizers cannot cancel
-        // registrations for archived or still-pending events via a crafted POST.
         $del = $pdo->prepare("
             DELETE r FROM registrations r
             JOIN events e ON r.event_id = e.event_id
@@ -212,6 +235,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['cancel_reg'])) {
               AND " . EVENT_VISIBILITY_GUARD . "
         ");
         $del->execute($delParams);
+
+        // ── 3. Write notification only when the row was actually removed ──────
+        if ($del->rowCount() > 0 && $snap) {
+            try {
+                $notifStmt = $pdo->prepare("
+                    INSERT INTO notifications (user_id, type, title, message)
+                    VALUES (?, 'registration_cancelled',
+                            'Registration Cancelled',
+                            ?)
+                ");
+                $notifStmt->execute([
+                    (int) $snap['user_id'],
+                    'Your registration for "' . $snap['event_title'] . '" has been cancelled by the organizer.',
+                ]);
+            } catch (Exception $e) { /* non-fatal — notification failure must never break the cancel flow */ }
+        }
     }
 
     header("Location: organizer_tracking.php");
