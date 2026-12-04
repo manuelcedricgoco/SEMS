@@ -2,7 +2,7 @@
 // ============================================================
 // STUDENT DASHBOARD — SEMS
 // ============================================================
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'student') {
@@ -152,7 +152,7 @@ $annVisBadge = [
 
 
 // ── STATS ─────────────────────────────────────────────────────
-$stmt = $pdo->prepare("SELECT COUNT(*) AS total_registered FROM registrations WHERE user_id = :uid");
+$stmt = $pdo->prepare("SELECT COUNT(*) AS total_registered FROM registrations r JOIN events e ON e.event_id = r.event_id WHERE r.user_id = :uid AND e.status = 'approved' AND e.deleted_at IS NULL");
 $stmt->execute(['uid' => $uid]);
 $totalRegistered = $stmt->fetch(PDO::FETCH_ASSOC)['total_registered'] ?? 0;
 
@@ -160,7 +160,7 @@ $weekEnd = date('Y-m-d H:i:s', strtotime('+7 days'));
 $stmt = $pdo->prepare("
     SELECT COUNT(*) AS upcoming FROM events e
     JOIN registrations r ON e.event_id = r.event_id
-    WHERE r.user_id = :uid AND e.status = 'approved'
+    WHERE r.user_id = :uid AND e.status = 'approved' AND e.deleted_at IS NULL
       AND e.start_datetime BETWEEN :now AND :weekEnd
 ");
 $stmt->execute(['uid' => $uid, 'now' => $now, 'weekEnd' => $weekEnd]);
@@ -181,7 +181,7 @@ $stmt = $pdo->prepare("
     LEFT JOIN profiles      p ON u.user_id  = p.user_id
     LEFT JOIN organizations o ON e.org_id   = o.org_id
     LEFT JOIN clubs         c ON e.club_id  = c.club_id
-    WHERE r.user_id = :uid AND e.status = 'approved'
+    WHERE r.user_id = :uid AND e.status = 'approved' AND e.deleted_at IS NULL
     ORDER BY e.start_datetime ASC
 ");
 $stmt->execute(['uid' => $uid]);
@@ -230,7 +230,7 @@ $stmtHistory = $pdo->prepare("
     LEFT JOIN profiles      p ON u.user_id = p.user_id
     LEFT JOIN organizations o ON e.org_id  = o.org_id
     LEFT JOIN clubs         c ON e.club_id = c.club_id
-    WHERE a.user_id = :uid ORDER BY a.login_time DESC
+    WHERE a.user_id = :uid AND e.deleted_at IS NULL ORDER BY a.login_time DESC
 ");
 $stmtHistory->execute(['uid' => $uid]);
 $attendanceHistory = $stmtHistory->fetchAll(PDO::FETCH_ASSOC);
@@ -253,7 +253,7 @@ $upcomingSql = "
     LEFT JOIN clubs          c  ON e.club_id  = c.club_id
     LEFT JOIN event_departments ed ON e.event_id = ed.event_id
     LEFT JOIN registrations  r  ON e.event_id = r.event_id AND r.user_id = :uid_reg
-    WHERE e.status = 'approved' AND e.end_datetime > :now
+    WHERE e.status = 'approved' AND e.deleted_at IS NULL AND e.end_datetime > :now
       AND (
     (o.scope = 'all')   -- ← SSG and LSC events visible to everyone
     OR (:student_org  IS NOT NULL AND e.org_id  = :student_org2)

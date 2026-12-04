@@ -4,7 +4,7 @@
  *  student_attendance.php — SEMS
  * ============================================================
  */
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'student') {
@@ -94,7 +94,7 @@ $stmtHistory = $pdo->prepare("
     LEFT JOIN profiles      p ON u.user_id = p.user_id
     LEFT JOIN organizations o ON e.org_id  = o.org_id
     LEFT JOIN clubs         c ON e.club_id = c.club_id
-    WHERE a.user_id = :uid
+    WHERE a.user_id = :uid AND e.deleted_at IS NULL
     ORDER BY a.login_time DESC
 ");
 $stmtHistory->execute(['uid' => $uid]);
@@ -512,6 +512,6 @@ sort($uniqueTypes);
 <script>
 const SEMS_ATTENDANCE = { data: <?= $jsDataJson ?> };
 </script>
-<script src="/JS/student_attendance.js"></script>
+<script src="/js/student_attendance.js"></script>
 </body>
 </html>

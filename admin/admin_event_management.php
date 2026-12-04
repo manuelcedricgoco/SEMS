@@ -3,7 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 // ── SESSION & DATABASE CONNECTION ──
 // ═══════════════════════════════════════════════════════════════════════════════
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
  
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -30,7 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['archive_event_id'])) 
             ? ['success' => true,  'message' => 'Event archived successfully.']
             : ['success' => false, 'message' => 'Event not found or already archived.']);
     } catch (PDOException $e) {
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'Database error. Please try again.')]);
     }
     exit();
 }
@@ -49,7 +49,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['restore_event_id'])) 
             ? ['success' => true,  'message' => 'Event restored successfully.']
             : ['success' => false, 'message' => 'Event not found or not archived.']);
     } catch (PDOException $e) {
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'Database error. Please try again.')]);
     }
     exit();
 }
@@ -68,7 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['permanent_delete_even
             ? ['success' => true,  'message' => 'Event permanently deleted.']
             : ['success' => false, 'message' => 'Event not found or not in archive.']);
     } catch (PDOException $e) {
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'Database error. Please try again.')]);
     }
     exit();
 }
@@ -87,7 +87,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_venue'])) {
         $newId = (int) $pdo->lastInsertId();
         echo json_encode(['success' => true, 'venue' => ['venue_id' => $newId, 'venue_name' => $name, 'capacity' => $capacity]]);
     } catch (PDOException $e) {
-        $msg = strpos($e->getMessage(), 'Duplicate') !== false ? 'Venue name already exists.' : 'Database error: ' . $e->getMessage();
+        $msg = strpos($e->getMessage(), 'Duplicate') !== false ? 'Venue name already exists.' : sems_db_error($e, 'Database error. Please try again.');
         echo json_encode(['success' => false, 'message' => $msg]);
     }
     exit();
@@ -107,7 +107,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['edit_venue'])) {
         $stmt->execute([':name' => $name, ':cap' => $capacity, ':id' => $id]);
         echo json_encode(['success' => true]);
     } catch (PDOException $e) {
-        $msg = strpos($e->getMessage(), 'Duplicate') !== false ? 'Venue name already exists.' : 'Database error: ' . $e->getMessage();
+        $msg = strpos($e->getMessage(), 'Duplicate') !== false ? 'Venue name already exists.' : sems_db_error($e, 'Database error. Please try again.');
         echo json_encode(['success' => false, 'message' => $msg]);
     }
     exit();
@@ -131,7 +131,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_venue'])) {
         $stmt->execute([':id' => $id]);
         echo json_encode(['success' => true]);
     } catch (PDOException $e) {
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'Database error. Please try again.')]);
     }
     exit();
 }
@@ -164,7 +164,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_event_type'])) {
             'org_name' => $orgName, 'club_name' => $clubName,
         ]]);
     } catch (PDOException $e) {
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'Database error. Please try again.')]);
     }
     exit();
 }
@@ -184,7 +184,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['edit_event_type'])) {
         $stmt->execute([':name' => $name, ':org' => $org_id, ':club' => $club_id, ':id' => $id]);
         echo json_encode(['success' => true]);
     } catch (PDOException $e) {
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'Database error. Please try again.')]);
     }
     exit();
 }
@@ -207,7 +207,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_event_type']))
         $stmt->execute([':id' => $id]);
         echo json_encode(['success' => true]);
     } catch (PDOException $e) {
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'Database error. Please try again.')]);
     }
     exit();
 }
@@ -295,7 +295,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['add_announcement'])) 
             'created_at'        => date('Y-m-d H:i:s'),
         ]]);
     } catch (PDOException $e) {
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'Database error. Please try again.')]);
     }
     exit();
 }
@@ -336,7 +336,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['edit_announcement']))
             ? ['success' => true]
             : ['success' => false, 'message' => 'Announcement not found.']);
     } catch (PDOException $e) {
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'Database error. Please try again.')]);
     }
     exit();
 }
@@ -355,7 +355,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['delete_announcement']
             ? ['success' => true]
             : ['success' => false, 'message' => 'Announcement not found.']);
     } catch (PDOException $e) {
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'Database error. Please try again.')]);
     }
     exit();
 }
@@ -652,7 +652,7 @@ $announcementDataJson  = json_encode($announcements,  $flags);
  
                 <div class="flex items-center gap-3 pl-4 border-l border-gray-200 dark:border-slate-700">
                     <div class="hidden md:block text-right">
-                        <p class="text-sm font-semibold text-slate-900 dark:text-white leading-none"><?= $adminFullName ?></p>
+                        <p class="text-sm font-semibold text-slate-900 dark:text-white leading-none"><?= htmlspecialchars($adminFullName) ?></p>
                         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Administrator</p>
                     </div>
                     <div class="relative cursor-pointer">

@@ -1,3 +1,10 @@
+/* ── HTML escaping for server-provided names/times ── */
+function escHtml(v) {
+    return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 /* ── Theme ── */
 const html = document.documentElement;
 const themeIcon = document.getElementById("themeIcon");
@@ -254,7 +261,7 @@ function addScanLog(name, type, status) {
     else { bCls = "badge-err"; bTxt = "ERR"; }
     const t = new Date().toLocaleTimeString([], { hour:"2-digit", minute:"2-digit" });
     div.innerHTML = `<span class="scan-log-badge ${bCls}">${bTxt}</span>
-        <span class="flex-1 text-xs font-medium truncate" style="color:rgba(255,255,255,.75);">${name}</span>
+        <span class="flex-1 text-xs font-medium truncate" style="color:rgba(255,255,255,.75);">${escHtml(name)}</span>
         <span class="text-[11px] flex-shrink-0" style="color:rgba(255,255,255,.3);">${t}</span>`;
     log.prepend(div);
 }
@@ -298,14 +305,14 @@ async function openScanner(title, eventId) {
                 scanFeedback("busy", '<i class="fas fa-spinner fa-spin mr-2"></i>Processing…');
                 const result = await postScan(decoded, scanType, proofB64);
                 if (result.success) {
-                    scanFeedback("success", `<i class="fas fa-check-circle mr-2"></i>${result.scan_type==="login"?"Logged In":"Logged Out"}: <strong>${result.name}</strong>`);
+                    scanFeedback("success", `<i class="fas fa-check-circle mr-2"></i>${result.scan_type==="login"?"Logged In":"Logged Out"}: <strong>${escHtml(result.name)}</strong>`);
                     addScanLog(result.name, result.scan_type, "success");
                 } else if (result.already) {
                     const verb = result.state === "login" ? "logged in" : "logged out";
-                    scanFeedback("warn", `<i class="fas fa-clock-rotate-left mr-2"></i><strong>${result.name}</strong> already ${verb} at ${result.time}`);
+                    scanFeedback("warn", `<i class="fas fa-clock-rotate-left mr-2"></i><strong>${escHtml(result.name)}</strong> already ${verb} at ${escHtml(result.time)}`);
                     addScanLog(result.name, result.state, "warn");
                 } else {
-                    scanFeedback("error", `<i class="fas fa-exclamation-circle mr-2"></i>${result.message||"Error"}`);
+                    scanFeedback("error", `<i class="fas fa-exclamation-circle mr-2"></i>${escHtml(result.message||"Error")}`);
                     addScanLog(result.message||"Error", scanType, "error");
                 }
                 setTimeout(() => { scanFeedback("idle",'<i class="fas fa-wifi text-xs opacity-50 mr-2"></i>Ready for next scan…'); html5QrCode.resume(); }, 3000);
@@ -343,14 +350,14 @@ async function handlePhotoScan(input) {
         const sType  = document.getElementById("qrScanTypeHidden").value;
         const data   = await postScan(result, sType, proofB64);
         if (data.success) {
-            scanFeedback("success",`<i class="fas fa-check-circle mr-2"></i>${data.scan_type==="login"?"Logged In":"Logged Out"}: <strong>${data.name}</strong>`);
+            scanFeedback("success",`<i class="fas fa-check-circle mr-2"></i>${data.scan_type==="login"?"Logged In":"Logged Out"}: <strong>${escHtml(data.name)}</strong>`);
             addScanLog(data.name, data.scan_type, "success");
         } else if (data.already) {
             const verb = data.state==="login"?"logged in":"logged out";
-            scanFeedback("warn",`<i class="fas fa-clock-rotate-left mr-2"></i><strong>${data.name}</strong> already ${verb} at ${data.time}`);
+            scanFeedback("warn",`<i class="fas fa-clock-rotate-left mr-2"></i><strong>${escHtml(data.name)}</strong> already ${verb} at ${escHtml(data.time)}`);
             addScanLog(data.name, data.state, "warn");
         } else {
-            scanFeedback("error",`<i class="fas fa-exclamation-circle mr-2"></i>${data.message||"QR not recognized"}`);
+            scanFeedback("error",`<i class="fas fa-exclamation-circle mr-2"></i>${escHtml(data.message||"QR not recognized")}`);
             addScanLog(data.message||"Unrecognized", sType, "error");
         }
     } catch (e) {
@@ -442,7 +449,7 @@ function addManualLog(value, name, type, status) {
     div.style.cssText = bgStyle+" animation:fadeUp .3s ease both;";
     const t = new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
     div.innerHTML = `<i class="fas ${iconCls} flex-shrink-0" style="color:${iconColor};font-size:11px;"></i>
-        <span class="flex-1 truncate font-medium text-gray-700 dark:text-gray-300">${displayName}</span>
+        <span class="flex-1 truncate font-medium text-gray-700 dark:text-gray-300">${escHtml(displayName)}</span>
         <span class="flex-shrink-0 text-gray-400" style="font-size:10px;">${t}</span>`;
     log.prepend(div);
 }
@@ -479,7 +486,7 @@ async function submitManual() {
     const data = await postScan(rawVal, scanType, manualProofB64);
 
     if (data.success) {
-        setFB("mfb-success",`<i class="fas fa-check-circle"></i> ${data.scan_type==="login"?"Logged In":"Logged Out"}: <strong>${data.name}</strong>`);
+        setFB("mfb-success",`<i class="fas fa-check-circle"></i> ${data.scan_type==="login"?"Logged In":"Logged Out"}: <strong>${escHtml(data.name)}</strong>`);
         addManualLog(rawVal, data.name, data.scan_type, "success");
         document.getElementById("qr_value_input").value = "";
         document.getElementById("sn_value_input").value = "";
@@ -487,10 +494,10 @@ async function submitManual() {
         setTimeout(()=>document.getElementById(mode==="qr"?"qr_value_input":"sn_value_input").focus(), 50);
     } else if (data.already) {
         const verb = data.state==="login"?"logged in":"logged out";
-        setFB("mfb-warn",`<i class="fas fa-clock-rotate-left"></i> <strong>${data.name}</strong> already ${verb} at ${data.time}`);
+        setFB("mfb-warn",`<i class="fas fa-clock-rotate-left"></i> <strong>${escHtml(data.name)}</strong> already ${verb} at ${escHtml(data.time)}`);
         addManualLog(rawVal, data.name, data.state, "warn");
     } else {
-        setFB("mfb-error",`<i class="fas fa-exclamation-circle"></i> ${data.message||"Error"}`);
+        setFB("mfb-error",`<i class="fas fa-exclamation-circle"></i> ${escHtml(data.message||"Error")}`);
         addManualLog(rawVal, "", scanType, "error");
     }
 }

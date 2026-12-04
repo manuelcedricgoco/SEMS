@@ -4,7 +4,7 @@
  * Dashboard ng Organizer — SEMS (Student Event Management System)
  * ============================================================================= */
 
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'organizer') {

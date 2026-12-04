@@ -6,7 +6,7 @@
  */
 ob_start();
 error_reporting(0);
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'student') {
@@ -83,6 +83,9 @@ $stmtEvents = $pdo->prepare("
     LEFT JOIN organizations o  ON e.org_id   = o.org_id
     LEFT JOIN clubs c          ON e.club_id  = c.club_id
     WHERE r.user_id = ?
+      AND e.deleted_at IS NULL
+      AND e.status = 'approved'
+      AND e.start_datetime <= NOW()
       AND (o.org_name IN ($orgPlaceholders) OR (e.org_id IS NULL AND (e.club_id IS NULL OR e.club_id = ?)))
     ORDER BY e.start_datetime DESC
 ");
@@ -121,15 +124,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'submi
         echo json_encode(['status' => 'already_submitted', 'msg' => 'You have already submitted feedback for this event.']);
         exit;
     }
-    $stmt = $pdo->prepare("DELETE FROM feedback WHERE user_id = :uid AND event_id = :eid");
-    $stmt->execute(['uid' => $uid, 'eid' => $event_id]);
-    $stmt = $pdo->prepare("INSERT INTO feedback (event_id, user_id) VALUES (:eid, :uid)");
-    $stmt->execute(['eid' => $event_id, 'uid' => $uid]);
-    $feedback_id = $pdo->lastInsertId();
-    $stmt = $pdo->prepare("INSERT INTO feedback_ratings (feedback_id, category_id, rating, comment) VALUES (:fid, :cid, :rating, :comment)");
-    foreach ($ratings as $cat_id => $rating) {
-        $comment = trim($comments[$cat_id] ?? '');
-        $stmt->execute(['fid' => $feedback_id, 'cid' => $cat_id, 'rating' => $rating, 'comment' => $comment]);
+    // ── Validate ratings: every category rated 1–5, comments bounded ──
+    $validCats = array_map('intval', array_column($categories, 'category_id'));
+    $clean = [];
+    foreach ((array) $ratings as $cat_id => $rating) {
+        $cat_id = (int) $cat_id;
+        $rating = (int) $rating;
+        if (!in_array($cat_id, $validCats, true) || $rating < 1 || $rating > 5) continue;
+        $comment = trim((string) ($comments[$cat_id] ?? ''));
+        $clean[$cat_id] = [$rating, mb_substr($comment, 0, 1000)];
+    }
+    if (count($clean) !== count($validCats)) {
+        ob_end_clean(); header('Content-Type: application/json');
+        echo json_encode(['status' => 'error', 'msg' => 'Please rate every category from 1 to 5 stars.']);
+        exit;
+    }
+
+    try {
+        $pdo->beginTransaction();
+        // Remove an incomplete earlier attempt (feedback row without ratings).
+        $stmt = $pdo->prepare("DELETE FROM feedback WHERE user_id = :uid AND event_id = :eid");
+        $stmt->execute(['uid' => $uid, 'eid' => $event_id]);
+        $stmt = $pdo->prepare("INSERT INTO feedback (event_id, user_id) VALUES (:eid, :uid)");
+        $stmt->execute(['eid' => $event_id, 'uid' => $uid]);
+        $feedback_id = $pdo->lastInsertId();
+        $stmt = $pdo->prepare("INSERT INTO feedback_ratings (feedback_id, category_id, rating, comment) VALUES (:fid, :cid, :rating, :comment)");
+        foreach ($clean as $cat_id => [$rating, $comment]) {
+            $stmt->execute(['fid' => $feedback_id, 'cid' => $cat_id, 'rating' => $rating, 'comment' => $comment]);
+        }
+        $pdo->commit();
+    } catch (PDOException $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        sems_db_error($e);
+        ob_end_clean(); header('Content-Type: application/json');
+        echo json_encode(['status' => 'error', 'msg' => 'Your feedback could not be saved. Please try again.']);
+        exit;
     }
     ob_end_clean(); header('Content-Type: application/json');
     echo json_encode(['status' => 'success', 'msg' => 'Feedback submitted successfully!']);

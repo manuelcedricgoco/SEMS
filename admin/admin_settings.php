@@ -5,7 +5,7 @@
 // ============================================================
 
 // Sisimulan ang session para ma-access ang login data ng user
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 
 // I-import ang database connection — nagre-return ng PDO instance
 $pdo = require_once '../includes/db.php';
@@ -121,7 +121,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 $successMsg = 'Personal information updated successfully.';
             } catch (PDOException $e) {
                 // Kung may database error, ipapakita ang mensahe sa user
-                $errorMsg = 'Database error: ' . htmlspecialchars($e->getMessage());
+                $errorMsg = $e->getCode() === '23000'
+                    ? 'That email address is already used by another account.'
+                    : sems_db_error($e, 'Database error. Please try again.');
             }
         }
     }
@@ -176,7 +178,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
 
                     $successMsg = 'Profile photo updated successfully.';
                 } catch (PDOException $e) {
-                    $errorMsg = 'Database error: ' . htmlspecialchars($e->getMessage());
+                    $errorMsg = sems_db_error($e, 'Database error. Please try again.');
                 }
             }
         }
@@ -197,9 +199,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
         if ($newPw !== $confirmPw) {
             // Sinisigurado na magkatugma ang bagong password at confirmation
             $errorMsg = 'New passwords do not match.';
-        } elseif (strlen($newPw) < 8) {
-            // Minimum na 8 characters ang required para sa password
-            $errorMsg = 'New password must be at least 8 characters.';
+        } elseif (strlen($newPw) < 8 || !preg_match('/[A-Z]/', $newPw) || !preg_match('/[0-9]/', $newPw) || !preg_match('/[^A-Za-z0-9]/', $newPw)) {
+            // Same rule as organizer accounts: 8+ chars, uppercase, number, special character
+            $errorMsg = 'New password must be at least 8 characters and include an uppercase letter, a number and a special character.';
         } elseif ($currentPw === $newPw) {
             // Hindi pwedeng katulad ng lumang password ang bagong password
             $errorMsg = 'New password must be different from current password.';
@@ -275,7 +277,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['action'])) {
                 if ($pdo->inTransaction()) {
                     $pdo->rollBack();
                 }
-                $errorMsg = 'Database error: ' . htmlspecialchars($e->getMessage());
+                $errorMsg = sems_db_error($e, 'Database error. Please try again.');
             }
         }
     }
@@ -830,7 +832,7 @@ $roleBadge = [
                                         <div class="relative">
                                             <input type="password" id="new_password" name="new_password"
                                                 class="w-full px-4 py-2.5 pr-12 rounded-xl border-[1.5px] border-gray-200 dark:border-slate-600 bg-gray-50 dark:bg-slate-700/50 text-slate-900 dark:text-slate-100 text-sm outline-none transition-all focus:border-blue-500 focus:ring-[3px] focus:ring-blue-500/10 focus:bg-white dark:focus:bg-slate-700 placeholder:text-slate-400"
-                                                placeholder="Min. 8 characters" required
+                                                placeholder="8+ chars, uppercase, number &amp; symbol" required
                                                 oninput="checkPwStrength(this.value)" />
                                             <button type="button"
                                                 onclick="togglePwVisibility('new_password', this)"

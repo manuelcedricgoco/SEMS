@@ -4,7 +4,7 @@
  | PURPOSE: Attendance tracking — mobile cards + desktop table
  ============================================================ */
 
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 /* ── Auth ─────────────────────────────────────────────────── */

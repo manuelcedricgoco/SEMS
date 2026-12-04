@@ -1,0 +1,12 @@
+# Local secrets / environment-specific configuration
+includes/config.local.php
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# User-uploaded chat attachments (personal data — do not commit)
+uploads/chat/*
+!uploads/chat/.htaccess

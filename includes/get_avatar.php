@@ -9,7 +9,7 @@
  *    2. organizer  (organizer default image)
  *    3. admin      (admin image — was the missing fallback)
  * ============================================================ */
-session_start();
+require_once __DIR__ . '/security.php';
 
 // FIX: use __DIR__ so the path always resolves correctly
 $pdo = require_once __DIR__ . '/db.php';

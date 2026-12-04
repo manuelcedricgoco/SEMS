@@ -1,5 +1,29 @@
-Options -Indexes
-<FilesMatch "\.(php|php3|php4|php5|phtml)$">
-    Order Allow,Deny
-    Deny from all
+# User uploads: never list, never execute, never render as HTML.
+Options -Indexes -ExecCGI
+
+# Block anything that could be executed or rendered as active content
+<FilesMatch "(?i)\.(php\d?|phtml|phar|pht|shtml|cgi|pl|py|sh|asp|aspx|jsp|html?|svg|xml|js)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order Allow,Deny
+        Deny from all
+    </IfModule>
 </FilesMatch>
+
+<IfModule mod_php.c>
+    php_flag engine off
+</IfModule>
+<IfModule mod_php7.c>
+    php_flag engine off
+</IfModule>
+
+<IfModule mod_headers.c>
+    Header set X-Content-Type-Options "nosniff"
+    Header set Content-Security-Policy "default-src 'none'; img-src 'self'; style-src 'none'; sandbox"
+    # Documents are downloaded instead of opened inline in the SEMS origin
+    <FilesMatch "(?i)\.(pdf|docx?|xlsx?|pptx?|zip|txt)$">
+        Header set Content-Disposition "attachment"
+    </FilesMatch>
+</IfModule>

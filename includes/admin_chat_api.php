@@ -8,7 +8,7 @@ error_reporting(E_ALL);
 
 ob_start();
 
-session_start();
+require_once __DIR__ . '/security.php';
 
 // ── DB connection ──────────────────────────────────────────────
 // FIX: use __DIR__ so the path is always relative to THIS file,
@@ -27,7 +27,7 @@ try {
     ob_clean();
     header('Content-Type: application/json; charset=utf-8');
     http_response_code(500);
-    echo json_encode(['ok' => false, 'error' => 'DB error: ' . $e->getMessage()]);
+    echo json_encode(['ok' => false, 'error' => sems_db_error($e, 'Server error. Please try again.')]);
     exit();
 }
 
@@ -56,7 +56,7 @@ set_exception_handler(function (Throwable $e) {
         header('Content-Type: application/json; charset=utf-8');
         http_response_code(500);
     }
-    echo json_encode(['ok' => false, 'error' => $e->getMessage()]);
+    echo json_encode(['ok' => false, 'error' => sems_db_error($e, 'Server error. Please try again.')]);
     exit();
 });
 
@@ -322,41 +322,13 @@ if ($action === 'send_message') {
     $fileUrl = $fileName = $fileType = $fileSize = null;
 
     if (!empty($_FILES['attachment']['tmp_name'])) {
-        $file    = $_FILES['attachment'];
-        $tmpPath = $file['tmp_name'];
-        $size    = (int)$file['size'];
-
-        if ($size > 20 * 1024 * 1024) api_err('File too large (max 20 MB)');
-
-        $finfo    = new finfo(FILEINFO_MIME_TYPE);
-        $mimeType = $finfo->file($tmpPath);
-
-        $allowedMimes = [
-            'image/jpeg','image/png','image/gif','image/webp',
-            'application/pdf','application/msword',
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            'application/vnd.ms-excel',
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'application/vnd.ms-powerpoint',
-            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-            'application/zip','application/x-zip-compressed','text/plain',
-        ];
-        if (!in_array($mimeType, $allowedMimes, true)) api_err('File type not allowed');
-
-        $origName = basename($file['name']);
-        $ext      = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
-        $safeBase = preg_replace('/[^a-z0-9_\-]/i', '_', pathinfo($origName, PATHINFO_FILENAME));
-        $newName  = uniqid('achat_', true) . '_' . $safeBase . '.' . $ext;
-
-        $uploadDir = $_SERVER['DOCUMENT_ROOT'] . '/uploads/chat/';
-        if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
-
-        if (!move_uploaded_file($tmpPath, $uploadDir . $newName)) api_err('File upload failed');
-
-        $fileUrl  = '/uploads/chat/' . $newName;
-        $fileName = $origName;
-        $fileType = $mimeType;
-        $fileSize = $size;
+        // Type is detected server-side and the stored extension is derived from
+        // it (never from the client file name) so no HTML/PHP can be planted.
+        $stored   = sems_store_chat_attachment($_FILES['attachment'], 'achat_', 'api_err');
+        $fileUrl  = $stored['url'];
+        $fileName = $stored['name'];
+        $fileType = $stored['type'];
+        $fileSize = $stored['size'];
     }
 
     if ($message === '' && !$fileUrl) api_err('Empty message');

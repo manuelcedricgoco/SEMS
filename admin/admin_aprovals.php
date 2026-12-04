@@ -2,8 +2,9 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 // ── SESSION AT DATABASE CONNECTION ──
 // ═══════════════════════════════════════════════════════════════════════════════
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
+require_once __DIR__ . '/../includes/event_helpers.php';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // ── AUTH GUARD ──
@@ -42,90 +43,57 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $pdo->beginTransaction();
 
         // ── UPDATE EVENT STATUS ──
-        $stmt = $pdo->prepare("UPDATE events SET status = ? WHERE event_id = ?");
+        // Only PENDING, non-archived events can be decided (prevents re-deciding
+        // an approved/rejected event or acting on an archived one).
+        $stmt = $pdo->prepare("UPDATE events SET status = ? WHERE event_id = ? AND status = 'pending' AND deleted_at IS NULL");
         $stmt->execute([$status, $eventId]);
 
         if ($stmt->rowCount() === 0) {
             $pdo->rollBack();
-            echo json_encode(['success' => false, 'message' => 'Event not found or already updated']);
+            echo json_encode(['success' => false, 'message' => 'Event not found, archived, or already decided.']);
             exit();
         }
 
         // ── LOG THE DECISION ──
+        // event_approvals has no unique key on event_id, so ON DUPLICATE KEY
+        // never fired and history rows piled up. Keep one decision row per event.
+        $pdo->prepare("DELETE FROM event_approvals WHERE event_id = ?")->execute([$eventId]);
         $stmt2 = $pdo->prepare(
             "INSERT INTO event_approvals (event_id, admin_id, approval_status, remarks)
-             VALUES (?, ?, ?, ?)
-             ON DUPLICATE KEY UPDATE
-                 approval_status = VALUES(approval_status),
-                 remarks         = VALUES(remarks),
-                 approved_at     = NOW()"
+             VALUES (?, ?, ?, ?)"
         );
-        $stmt2->execute([$eventId, $uid, $status, $remarks]);
+        $stmt2->execute([$eventId, $uid, $status, mb_substr($remarks, 0, 2000)]);
 
         // ══════════════════════════════════════════════════════════════════════
         // ── AUTO-REGISTER STUDENTS ON APPROVAL ──
-        // Runs ONLY when admin approves. Handles three cases:
-        //   1. Club-only event  → register all members of that club
-        //   2. Dept-restricted  → register students from each linked department
-        //   3. General event    → voluntary registration, nothing to do here
+        //   1. Club event      → that club's members (narrowed to the selected
+        //                        departments when the organizer picked any)
+        //   2. Dept-restricted → students of each linked department
+        //   3. General event   → voluntary registration, nothing to do here
+        // Archived (deleted) students are never auto-registered.
         // ══════════════════════════════════════════════════════════════════════
         if ($status === 'approved') {
-
-            $evRow = $pdo->prepare("SELECT club_id, is_restricted FROM events WHERE event_id = ?");
-            $evRow->execute([$eventId]);
-            $ev = $evRow->fetch(PDO::FETCH_ASSOC);
-
-            if (!empty($ev['club_id'])) {
-                // ── CASE 1: CLUB-ONLY EVENT ──
-                // Register every student who belongs to that club
-                $pdo->prepare("
-                    INSERT IGNORE INTO registrations (event_id, user_id, registered_at)
-                    SELECT ?, u.user_id, NOW()
-                    FROM users u
-                    WHERE u.club_id = ? AND u.role = 'student'
-                ")->execute([$eventId, (int)$ev['club_id']]);
-
-            } elseif (!empty($ev['is_restricted'])) {
-                // ── CASE 2: DEPARTMENT-RESTRICTED EVENT ──
-                // Get all departments linked to this event, then register
-                // students from each one
-                $deptStmt = $pdo->prepare(
-                    "SELECT dept_id FROM event_departments WHERE event_id = ?"
-                );
-                $deptStmt->execute([$eventId]);
-                $deptIds = $deptStmt->fetchAll(PDO::FETCH_COLUMN);
-
-                foreach ($deptIds as $dId) {
-                    $pdo->prepare("
-                        INSERT IGNORE INTO registrations (event_id, user_id, registered_at)
-                        SELECT ?, u.user_id, NOW()
-                        FROM users u
-                        WHERE u.dept_id = ? AND u.role = 'student'
-                    ")->execute([$eventId, (int)$dId]);
-                }
-            }
-            // ── CASE 3: GENERAL EVENT ──
-            // is_restricted = 0 and no club_id → open to all, students
-            // register voluntarily; nothing to do here.
+            sems_auto_register_event($pdo, $eventId);
         }
+
         // ══════════════════════════════════════════════════════════════════════
 
         $pdo->commit();
 
         // ── REFRESH STATS ──
         $freshStats = [
-            'total'    => (int) $pdo->query("SELECT COUNT(*) FROM events")->fetchColumn(),
-            'approved' => (int) $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'approved'")->fetchColumn(),
-            'rejected' => (int) $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'rejected'")->fetchColumn(),
-            'pending'  => (int) $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'pending'")->fetchColumn(),
+            'total'    => (int) $pdo->query("SELECT COUNT(*) FROM events WHERE deleted_at IS NULL")->fetchColumn(),
+            'approved' => (int) $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'approved' AND deleted_at IS NULL")->fetchColumn(),
+            'rejected' => (int) $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'rejected' AND deleted_at IS NULL")->fetchColumn(),
+            'pending'  => (int) $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'pending' AND deleted_at IS NULL")->fetchColumn(),
         ];
 
         echo json_encode(['success' => true, 'stats' => $freshStats]);
         exit();
 
     } catch (PDOException $e) {
-        $pdo->rollBack();
-        echo json_encode(['success' => false, 'message' => 'Database error: ' . $e->getMessage()]);
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'The decision could not be saved. Please try again.')]);
         exit();
     }
 }
@@ -192,8 +160,10 @@ $sql = "
     LEFT JOIN users          u   ON e.organizer_id = u.user_id
     LEFT JOIN profiles       p2  ON u.user_id      = p2.user_id
     LEFT JOIN `organizer`    org ON u.user_id      = org.user_id
-    LEFT JOIN event_approvals ea ON e.event_id     = ea.event_id
-    WHERE e.status = 'pending'
+    LEFT JOIN event_approvals ea ON ea.approval_id = (
+        SELECT MAX(ea2.approval_id) FROM event_approvals ea2 WHERE ea2.event_id = e.event_id
+    )
+    WHERE e.status = 'pending' AND e.deleted_at IS NULL
     ORDER BY e.created_at DESC
 ";
 
@@ -213,7 +183,8 @@ try {
         $pendingEvents[] = $row;
     }
 } catch (PDOException $e) {
-    die('Query failed: ' . $e->getMessage());
+    sems_db_error($e);
+    $pendingEvents = [];
 }
 
 $pendingDataJson = json_encode($pendingEvents, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP);
@@ -221,10 +192,10 @@ $pendingDataJson = json_encode($pendingEvents, JSON_HEX_TAG | JSON_HEX_APOS | JS
 // ═══════════════════════════════════════════════════════════════════════════════
 // ── DASHBOARD STATISTICS ──
 // ═══════════════════════════════════════════════════════════════════════════════
-$totalEvents    = $pdo->query("SELECT COUNT(*) FROM events")->fetchColumn();
-$approvedEvents = $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'approved'")->fetchColumn();
-$rejectedEvents = $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'rejected'")->fetchColumn();
-$pendingCount   = $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'pending'")->fetchColumn();
+$totalEvents    = $pdo->query("SELECT COUNT(*) FROM events WHERE deleted_at IS NULL")->fetchColumn();
+$approvedEvents = $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'approved' AND deleted_at IS NULL")->fetchColumn();
+$rejectedEvents = $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'rejected' AND deleted_at IS NULL")->fetchColumn();
+$pendingCount   = $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'pending' AND deleted_at IS NULL")->fetchColumn();
 ?>
 
 <!DOCTYPE html>
@@ -388,12 +359,12 @@ $pendingCount   = $pdo->query("SELECT COUNT(*) FROM events WHERE status = 'pendi
 
                 <div class="flex items-center gap-3 pl-4 border-l border-gray-200 dark:border-slate-700">
                     <div class="hidden md:block text-right">
-                        <p class="text-sm font-semibold text-slate-900 dark:text-white leading-none"><?= $adminFullName ?></p>
+                        <p class="text-sm font-semibold text-slate-900 dark:text-white leading-none"><?= htmlspecialchars($adminFullName) ?></p>
                         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Administrator</p>
                     </div>
                     <div class="relative group cursor-pointer">
     <?php if ($adminAvatar): ?>
-        <img src="<?= $adminAvatar ?>" alt="<?= $adminFullName ?>"
+        <img src="<?= $adminAvatar ?>" alt="<?= htmlspecialchars($adminFullName) ?>"
             class="w-10 h-10 rounded-full object-cover border-2 border-white dark:border-slate-600 shadow-md">
     <?php else: ?>
         <div class="w-10 h-10 rounded-full bg-gradient-to-br from-primary-500 to-primary-600 flex items-center justify-center text-white text-sm font-bold shadow-md">

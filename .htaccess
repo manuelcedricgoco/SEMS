@@ -1,0 +1,18 @@
+# ── SEMS root hardening (Apache) ─────────────────────────────────────────────
+Options -Indexes
+
+# Never serve dumps, backups, logs or local config over HTTP
+<FilesMatch "(?i)(\.sql|\.bak|\.old|\.log|\.ini|\.env|config\.local(\.example)?\.php|\.gitignore|\.htaccess)$">
+    <IfModule mod_authz_core.c>
+        Require all denied
+    </IfModule>
+    <IfModule !mod_authz_core.c>
+        Order Allow,Deny
+        Deny from all
+    </IfModule>
+</FilesMatch>
+
+# Hide the git repository
+<IfModule mod_alias.c>
+    RedirectMatch 404 /\.git
+</IfModule>

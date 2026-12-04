@@ -6,7 +6,7 @@
 // └─────────────────────────────────────────────────────────────────────┘
 
 // ── No session needed; this is a public read-only endpoint ───────────
-$pdo = require_once '../includes/db.php';
+$pdo = require_once __DIR__ . '/db.php';
 
 // ── CORS / cache headers ─────────────────────────────────────────────
 header('Content-Type: application/json; charset=utf-8');
@@ -43,7 +43,7 @@ try {
 try {
 
     // ── 2. ORGANIZATIONS ─────────────────────────────────────────────
-    $org_stmt = $pdo->query("SELECT org_id, org_name FROM organizations ORDER BY org_name ASC");
+    $org_stmt = $pdo->query("SELECT org_id, org_name FROM organizations WHERE deleted_at IS NULL ORDER BY org_name ASC");
     while ($row = $org_stmt->fetch(PDO::FETCH_ASSOC)) {
         $payload['organizations'][] = [
             'id'   => (int)$row['org_id'],
@@ -58,7 +58,7 @@ try {
 try {
 
     // ── 3. CLUBS ─────────────────────────────────────────────────────
-    $club_stmt = $pdo->query("SELECT club_id, club_name FROM clubs ORDER BY club_name ASC");
+    $club_stmt = $pdo->query("SELECT club_id, club_name FROM clubs WHERE deleted_at IS NULL ORDER BY club_name ASC");
     while ($row = $club_stmt->fetch(PDO::FETCH_ASSOC)) {
         $payload['clubs'][] = [
             'id'   => (int)$row['club_id'],

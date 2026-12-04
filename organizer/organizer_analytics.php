@@ -3,7 +3,7 @@
  | FILE   : organizer_analytics.php
  ============================================================ */
 
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'organizer') {
@@ -333,7 +333,7 @@ try {
     $summaryStats['absent_pct']  = $t > 0 ? round(($summaryStats['absent'] /$t)*100,1) : 0;
 
 } catch (PDOException $e) {
-    die("Database error: " . $e->getMessage());
+    http_response_code(500); die(htmlspecialchars(sems_db_error($e, "Analytics could not be loaded. Please try again later.")));
 }
 
 $ratingDistribution = [5=>0,4=>0,3=>0,2=>0,1=>0];

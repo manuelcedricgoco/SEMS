@@ -2,6 +2,13 @@
 
 lucide.createIcons();
 
+// ── HTML escaping (event titles/venues are user-supplied) ──────
+function escHtml(v) {
+    return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 // ── Data from PHP bridge ───────────────────────────────────────
 const DATA = SEMS_ATTENDANCE.data;
 
@@ -182,11 +189,11 @@ function renderTable() {
             tbody.innerHTML = slice.map(r => `
         <tr>
           <td class="col-event">
-            <div style="font-weight:600;font-size:.84rem;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px;">${r.title}</div>
-            <div style="font-size:.7rem;color:var(--ink3);margin-top:.1rem;">${r.organizer}</div>
+            <div style="font-weight:600;font-size:.84rem;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px;">${escHtml(r.title)}</div>
+            <div style="font-size:.7rem;color:var(--ink3);margin-top:.1rem;">${escHtml(r.organizer)}</div>
           </td>
-          <td><span class="pill pill-accent">${r.type}</span></td>
-          <td class="col-venue" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.8rem;" title="${r.venue}">${r.venue}</td>
+          <td><span class="pill pill-accent">${escHtml(r.type)}</span></td>
+          <td class="col-venue" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:.8rem;" title="${escHtml(r.venue)}">${escHtml(r.venue)}</td>
           <td class="col-time">${r.login  ? `<span class="time-pill time-in"><i data-lucide="log-in" style="width:10px;height:10px;"></i> ${fmtTime(r.login)}</span><br><span style="font-size:.68rem;color:var(--ink3);">${fmtDate(r.login)}</span>` : '<span style="color:var(--ink3);">—</span>'}</td>
           <td class="col-time">${r.logout ? `<span class="time-pill time-out"><i data-lucide="log-out" style="width:10px;height:10px;"></i> ${fmtTime(r.logout)}</span><br><span style="font-size:.68rem;color:var(--ink3);">${fmtDate(r.logout)}</span>` : '<span style="color:var(--ink3);">—</span>'}</td>
           <td>${r.login && r.logout ? `<span class="time-pill time-dur"><i data-lucide="timer" style="width:10px;height:10px;"></i> ${fmtDuration(r.login, r.logout)}</span>` : '<span style="color:var(--ink3);">—</span>'}</td>
@@ -209,14 +216,14 @@ function renderTable() {
             mobCont.innerHTML = slice.map(r => `
         <div class="mob-card">
           <div class="mob-card-header">
-            <div class="mob-card-title">${r.title}</div>
+            <div class="mob-card-title">${escHtml(r.title)}</div>
             ${statusPill(r)}
           </div>
           <div class="mob-card-meta">
             <i data-lucide="map-pin" style="width:10px;height:10px;display:inline;vertical-align:middle;"></i>
-            ${r.venue}
+            ${escHtml(r.venue)}
             &nbsp;·&nbsp;
-            <span class="pill pill-accent" style="font-size:.6rem;padding:.12rem .4rem;">${r.type}</span>
+            <span class="pill pill-accent" style="font-size:.6rem;padding:.12rem .4rem;">${escHtml(r.type)}</span>
           </div>
           <div class="mob-card-date">
             ${r.login ? `<i data-lucide="calendar" style="width:10px;height:10px;display:inline;vertical-align:middle;"></i> ${fmtDate(r.login)}` : (r.start ? `<i data-lucide="calendar" style="width:10px;height:10px;display:inline;vertical-align:middle;"></i> ${fmtDate(r.start)}` : '')}

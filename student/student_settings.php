@@ -4,7 +4,7 @@
  *  student_settings.php — SEMS (Redesigned)
  * ============================================================
  */
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'student') {
@@ -15,7 +15,7 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'student') {
 $uid       = (int) $_SESSION['user_id'];
 $message   = "";
 $error     = "";
-$activeTab = isset($_GET['tab']) ? $_GET['tab'] : 'profile';
+$activeTab = in_array($_GET['tab'] ?? 'profile', ['profile', 'security', 'notifications', 'account'], true) ? ($_GET['tab'] ?? 'profile') : 'profile';
 
 // ── HELPER FUNCTIONS ──────────────────────────────────────────
 function checkRateLimit(\PDO $pdo, int $user_id): bool {
@@ -54,7 +54,7 @@ function getImageMimeType(string $binaryData): string {
 }
 
 // ── FETCH USER DATA ───────────────────────────────────────────
-$stmt = $pdo->prepare("SELECT p.*, d.dept_name, u.email FROM profiles p JOIN users u ON p.user_id = u.user_id JOIN departments d ON u.dept_id = d.dept_id WHERE p.user_id = :uid");
+$stmt = $pdo->prepare("SELECT p.*, d.dept_name, u.email FROM profiles p JOIN users u ON p.user_id = u.user_id LEFT JOIN departments d ON u.dept_id = d.dept_id WHERE p.user_id = :uid");
 $stmt->execute(['uid' => $uid]);
 $user = $stmt->fetch(PDO::FETCH_ASSOC);
 
@@ -64,25 +64,54 @@ if (!$user) {
 
 // ── PROFILE UPDATE ────────────────────────────────────────────
 if (isset($_POST['update_profile'])) {
-    $fname = $_POST['first_name'];
-    $mname = $_POST['middle_name'] ?? '';
-    $lname = $_POST['last_name'];
-    $phone = $_POST['phone'];
-    $year  = $_POST['year_level'];
-    $sect  = $_POST['section'];
+    $fname = trim((string) ($_POST['first_name'] ?? ''));
+    $mname = trim((string) ($_POST['middle_name'] ?? ''));
+    $lname = trim((string) ($_POST['last_name'] ?? ''));
+    $phone = trim((string) ($_POST['phone'] ?? ''));
+    $year  = trim((string) ($_POST['year_level'] ?? ''));
+    $sect  = trim((string) ($_POST['section'] ?? ''));
 
-    if (!empty($_FILES['profile_image']['tmp_name'])) {
-        $img  = file_get_contents($_FILES['profile_image']['tmp_name']);
-        $stmt = $pdo->prepare("UPDATE profiles SET first_name=:fname,middle_name=:mname,last_name=:lname,phone=:phone,year_level=:year,section=:sect,profile_image=:img WHERE user_id=:uid");
-        $stmt->execute(['fname'=>$fname,'mname'=>$mname,'lname'=>$lname,'phone'=>$phone,'year'=>$year,'sect'=>$sect,'img'=>$img,'uid'=>$uid]);
-    } else {
-        $stmt = $pdo->prepare("UPDATE profiles SET first_name=:fname,middle_name=:mname,last_name=:lname,phone=:phone,year_level=:year,section=:sect WHERE user_id=:uid");
-        $stmt->execute(['fname'=>$fname,'mname'=>$mname,'lname'=>$lname,'phone'=>$phone,'year'=>$year,'sect'=>$sect,'uid'=>$uid]);
+    $img = null; $imgErr = null;
+    if (!empty($_FILES['profile_image']['tmp_name']) || (($_FILES['profile_image']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE)) {
+        $img = sems_read_image_upload($_FILES['profile_image'], 2 * 1024 * 1024, $imgErr);
     }
-    $message = "Settings updated successfully!";
-    header("Refresh:1");
-}
 
+    if ($fname === '' || $lname === '') {
+        $error = "First and last name are required.";
+    } elseif (mb_strlen($fname) > 100 || mb_strlen($mname) > 100 || mb_strlen($lname) > 100) {
+        $error = "Names must be 100 characters or fewer.";
+    } elseif ($phone !== '' && !preg_match('/^\+?[0-9][0-9 \-]{6,18}$/', $phone)) {
+        $error = "Please enter a valid phone number.";
+    } elseif ($year !== '' && !in_array($year, ['1st Year', '2nd Year', '3rd Year', '4th Year'], true)) {
+        $error = "Please choose a valid year level.";
+    } elseif ($sect !== '' && !preg_match('/^[A-Za-z0-9 \-]{1,50}$/', $sect)) {
+        $error = "Please choose a valid section.";
+    } elseif ($imgErr !== null) {
+        $error = "Profile photo: " . $imgErr;
+    } else {
+        try {
+            if ($img !== null) {
+                $stmt = $pdo->prepare("UPDATE profiles SET first_name=:fname,middle_name=:mname,last_name=:lname,phone=:phone,year_level=:year,section=:sect,profile_image=:img WHERE user_id=:uid");
+                $stmt->execute(['fname'=>$fname,'mname'=>$mname,'lname'=>$lname,'phone'=>$phone ?: null,'year'=>$year ?: null,'sect'=>$sect ?: null,'img'=>$img,'uid'=>$uid]);
+            } else {
+                $stmt = $pdo->prepare("UPDATE profiles SET first_name=:fname,middle_name=:mname,last_name=:lname,phone=:phone,year_level=:year,section=:sect WHERE user_id=:uid");
+                $stmt->execute(['fname'=>$fname,'mname'=>$mname,'lname'=>$lname,'phone'=>$phone ?: null,'year'=>$year ?: null,'sect'=>$sect ?: null,'uid'=>$uid]);
+            }
+            // Post/Redirect/Get: avoids re-submitting the form on refresh.
+            $_SESSION['flash_settings'] = "Settings updated successfully!";
+            header("Location: student_settings.php?tab=profile");
+            exit();
+        } catch (PDOException $e) {
+            $error = $e->getCode() === '23000'
+                ? "That phone number is already used by another account."
+                : sems_db_error($e, "Settings could not be saved. Please try again.");
+        }
+    }
+}
+if (!empty($_SESSION['flash_settings'])) {
+    $message = $_SESSION['flash_settings'];
+    unset($_SESSION['flash_settings']);
+}
 // ── PASSWORD CHANGE ───────────────────────────────────────────
 if (isset($_POST['change_password'])) {
     $activeTab        = 'security';
@@ -127,6 +156,7 @@ if (isset($_POST['change_password'])) {
                 $email = getUserEmail($pdo, $uid);
                 if ($email) sendPasswordChangeNotification($email);
                 $_SESSION['password_changed'] = time();
+                session_regenerate_id(true);
                 $message = "Password changed successfully! An email notification has been sent.";
             } catch (Exception $e) {
                 $pdo->rollBack();

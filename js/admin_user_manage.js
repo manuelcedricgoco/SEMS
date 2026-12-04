@@ -599,30 +599,46 @@ window.updateExtraFields = function (userOrgId, userClubId) {
     var role      = document.getElementById('editRole').value;
     var container = document.getElementById('extraFieldsContainer');
 
-    if (role === 'organizer') {
-        var opts = orgsData.map(function (o) {
-            return '<option value="' + o.org_id + '" ' + (o.org_id == userOrgId ? 'selected' : '') + '>' + _esc(o.org_name) + '</option>';
-        }).join('');
-        container.innerHTML = `
-            <div>
-                <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Organization</label>
-                <select id="editOrg" class="${inputCls}">
-                    <option value="0">No Organization</option>${opts}
-                </select>
-            </div>`;
-    } else if (role === 'student') {
-        var opts = clubsData.map(function (c) {
-            return '<option value="' + c.club_id + '" ' + (c.club_id == userClubId ? 'selected' : '') + '>' + _esc(c.club_name) + '</option>';
-        }).join('');
-        container.innerHTML = `
-            <div>
-                <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Club</label>
-                <select id="editClub" class="${inputCls}">
-                    <option value="0">No Club</option>${opts}
-                </select>
-            </div>`;
-    } else {
+    if (role === 'admin') {
         container.innerHTML = '';
+        return;
+    }
+
+    var orgOpts = orgsData.map(function (o) {
+        return '<option value="' + o.org_id + '" ' + (o.org_id == userOrgId ? 'selected' : '') + '>' + _esc(o.org_name) + '</option>';
+    }).join('');
+    var clubOpts = clubsData.map(function (c) {
+        return '<option value="' + c.club_id + '" ' + (c.club_id == userClubId ? 'selected' : '') + '>' + _esc(c.club_name) + '</option>';
+    }).join('');
+
+    var hint = role === 'organizer'
+        ? '<p class="text-xs text-slate-400 mt-1">An organizer represents <strong>one</strong> Organization <strong>or</strong> one Club.</p>'
+        : '<p class="text-xs text-slate-400 mt-1">Students can belong to an Organization and a Club.</p>';
+
+    container.innerHTML = `
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+                <label for="editOrg" class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Organization</label>
+                <select id="editOrg" class="${inputCls}">
+                    <option value="0">No Organization</option>${orgOpts}
+                </select>
+            </div>
+            <div>
+                <label for="editClub" class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2">Club</label>
+                <select id="editClub" class="${inputCls}">
+                    <option value="0">No Club</option>${clubOpts}
+                </select>
+            </div>
+        </div>
+        ${hint}`;
+
+    if (role === 'organizer') {
+        // Keep the two pickers mutually exclusive for organizers.
+        var orgSel = document.getElementById('editOrg');
+        var clubSel = document.getElementById('editClub');
+        if (orgSel.value !== '0' && clubSel.value !== '0') clubSel.value = '0';
+        orgSel.addEventListener('change', function () { if (orgSel.value !== '0') clubSel.value = '0'; });
+        clubSel.addEventListener('change', function () { if (clubSel.value !== '0') orgSel.value = '0'; });
     }
 };
 
@@ -693,14 +709,19 @@ async function saveUserEdit() {
     var role    = document.getElementById('editRole').value;
     var deptId  = parseInt(document.getElementById('editDept').value) || 0;
     var email   = document.getElementById('editEmail').value.trim();
-    var payload = { action: 'edit_role', userId: currentEditUserId, role: role, deptId: deptId, email: email };
+    var payload = { action: 'edit_role', userId: currentEditUserId, role: role, deptId: deptId, email: email, orgId: 0, clubId: 0 };
 
-    if (role === 'organizer') {
-        var orgSel = document.getElementById('editOrg');
-        payload.orgId = orgSel ? (parseInt(orgSel.value) || 0) : 0;
-    } else if (role === 'student') {
+    if (role !== 'admin') {
+        var orgSel  = document.getElementById('editOrg');
         var clubSel = document.getElementById('editClub');
+        payload.orgId  = orgSel  ? (parseInt(orgSel.value)  || 0) : 0;
         payload.clubId = clubSel ? (parseInt(clubSel.value) || 0) : 0;
+    }
+
+    if (!email) {
+        showToast('Email is required.', 'error');
+        btn.disabled = false; btn.innerHTML = 'Save Changes';
+        return;
     }
 
     try {
@@ -724,22 +745,16 @@ async function saveUserEdit() {
                 var dept = deptsData.find(function (d) { return d.dept_id == deptId; });
                 user.dept_name = dept ? dept.dept_name : null;
 
-                if (role === 'organizer') {
-                    user.org_id  = payload.orgId;
-                    user.club_id = null;
-                    var org = orgsData.find(function (o) { return o.org_id == payload.orgId; });
-                    user.org_name  = org ? org.org_name : null;
-                    user.club_name = null;
-                } else if (role === 'student') {
-                    user.club_id = payload.clubId;
-                    user.org_id  = null;
-                    var club = clubsData.find(function (c) { return c.club_id == payload.clubId; });
-                    user.club_name = club ? club.club_name : null;
-                    user.org_name  = null;
-                } else {
-                    user.club_id = null; user.org_id = null;
-                    user.org_name = null; user.club_name = null;
-                }
+                user.org_id  = payload.orgId  || null;
+                user.club_id = payload.clubId || null;
+                var org  = orgsData.find(function (o) { return o.org_id == payload.orgId; });
+                var club = clubsData.find(function (c) { return c.club_id == payload.clubId; });
+                user.org_name  = org  ? org.org_name   : null;
+                user.club_name = club ? club.club_name : null;
+            }
+            if (role === 'admin') {
+                // Admins are not listed on this page.
+                userData = userData.filter(function (u) { return u.user_id != editedId; });
             }
             syncAllUI();
             showToast('User updated successfully!', 'success');

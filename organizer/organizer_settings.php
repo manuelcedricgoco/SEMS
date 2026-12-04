@@ -2,7 +2,7 @@
 // ============================================================
 // SIMULAN ANG SESSION at i-load ang database connection
 // ============================================================
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 // ============================================================
@@ -137,16 +137,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_settings'])) {
     $phone = trim($_POST['phone']       ?? '');
 
     try {
-        if (isset($_FILES['profile_image']) && $_FILES['profile_image']['error'] === UPLOAD_ERR_OK) {
+        if ($fname === '' || $lname === '' || mb_strlen($fname) > 100 || mb_strlen($mname) > 100 || mb_strlen($lname) > 100) {
+            $message = ['type' => 'error', 'text' => 'First and last name are required (max 100 characters).'];
+        } elseif ($phone !== '' && !preg_match('/^\+?[0-9\s\-]{7,20}$/', $phone)) {
+            $message = ['type' => 'error', 'text' => 'Please enter a valid phone number.'];
+        } elseif (isset($_FILES['profile_image']) && $_FILES['profile_image']['error'] === UPLOAD_ERR_OK) {
 
-            if ($_FILES['profile_image']['size'] > 2 * 1024 * 1024) {
-                $message = ['type' => 'error', 'text' => 'Image must be 2 MB or smaller.'];
+            $imgErr  = null;
+            $imgData = sems_read_image_upload($_FILES['profile_image'], 2 * 1024 * 1024, $imgErr);
+            if ($imgData === null) {
+                $message = ['type' => 'error', 'text' => $imgErr];
             } else {
-                $imgData = file_get_contents($_FILES['profile_image']['tmp_name']);
-
-                if ($imgData === false) {
-                    $message = ['type' => 'error', 'text' => 'Failed to read image.'];
-                } else {
                     // FIX: target organizer table
                     $pdo->prepare("
                         UPDATE organizer
@@ -162,7 +163,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_settings'])) {
                         'uid' => $uid
                     ]);
                     $message = ['type' => 'success', 'text' => 'Profile updated with new photo!'];
-                }
             }
 
         } else {
@@ -202,7 +202,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_settings'])) {
         }
 
     } catch (PDOException $e) {
-        $message = ['type' => 'error', 'text' => $e->getMessage()];
+        $message = ['type' => 'error', 'text' => sems_db_error($e, 'Could not save your changes. Please try again.')];
     }
 }
 
@@ -225,12 +225,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_logo'])) {
         $message = ['type' => 'error', 'text' => 'Logo must be 5 MB or smaller.'];
 
     } else {
-        $allowed   = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/svg+xml'];
+        $allowed   = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
         $finfo     = new finfo(FILEINFO_MIME_TYPE);
         $mimeCheck = $finfo->file($_FILES['org_logo']['tmp_name']);
 
         if (!in_array($mimeCheck, $allowed)) {
-            $message = ['type' => 'error', 'text' => 'Invalid file type. Use JPG, PNG, GIF, WEBP, or SVG.'];
+            $message = ['type' => 'error', 'text' => 'Invalid file type. Use JPG, PNG, GIF or WEBP.'];
         } else {
             try {
                 $logoData = file_get_contents($_FILES['org_logo']['tmp_name']);
@@ -252,7 +252,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_logo'])) {
                     $message = ['type' => 'success', 'text' => "$label logo updated successfully!"];
                 }
             } catch (PDOException $e) {
-                $message = ['type' => 'error', 'text' => $e->getMessage()];
+                $message = ['type' => 'error', 'text' => sems_db_error($e, 'Could not save your changes. Please try again.')];
             }
         }
     }
@@ -392,7 +392,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['change_password'])) {
 
             } catch (PDOException $e) {
                 if ($pdo->inTransaction()) $pdo->rollBack();
-                $message = ['type' => 'error', 'text' => 'Database error: ' . $e->getMessage()];
+                $message = ['type' => 'error', 'text' => sems_db_error($e, 'Database error. Please try again.')];
             }
         }
     }

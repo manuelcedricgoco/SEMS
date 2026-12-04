@@ -2,13 +2,30 @@
 // ┌─────────────────────────────────────────────────────────────────────┐
 // │ SESSION AT DB CONNECTION                                            │
 // └─────────────────────────────────────────────────────────────────────┘
-session_start();
-$pdo = require_once '../includes/db.php';
+require_once __DIR__ . '/security.php';
+$pdo = require_once __DIR__ . '/db.php';
 
 // ┌─────────────────────────────────────────────────────────────────────┐
 // │ ADMIN SECRET KEY                                                    │
+// │ Read from config (env SEMS_ADMIN_SECRET or config.local.php).       │
+// │ Empty = admin self-registration disabled.                           │
 // └─────────────────────────────────────────────────────────────────────┘
-define('ADMIN_SECRET_KEY', 'SEMS@Admin#2025!');
+$adminSecretKey = (string) sems_config('admin_secret');
+
+// ┌─────────────────────────────────────────────────────────────────────┐
+// │ ALREADY SIGNED IN → go straight to the right dashboard              │
+// └─────────────────────────────────────────────────────────────────────┘
+if ($_SERVER['REQUEST_METHOD'] === 'GET' && !empty($_SESSION['user_id']) && empty($_GET['error'])) {
+    $home = [
+        'admin'     => '/admin/admin_dashboard.php',
+        'organizer' => '/organizer/organizer_panel.php',
+        'student'   => '/student/student_dashboard.php',
+    ][$_SESSION['role'] ?? ''] ?? null;
+    if ($home) {
+        header("Location: $home");
+        exit;
+    }
+}
 
 // ┌─────────────────────────────────────────────────────────────────────┐
 // │ MESSAGE VARIABLES                                                   │
@@ -52,83 +69,121 @@ if (isset($_POST['register'])) {
     $active_panel = "register";
 
     // ── FORM DATA ────────────────────────────────────────────────────────
-    $email      = trim($_POST['email']);
-    $password   = $_POST['password'];
-    $pass_hash  = password_hash($password, PASSWORD_DEFAULT);
-    $role       = $_POST['role'];
-    $fname      = trim($_POST['first_name']);
-    $mname      = trim($_POST['middle_name'] ?? '');
-    $lname      = trim($_POST['last_name']);
-    $phone      = !empty($_POST['phone'])      ? trim($_POST['phone'])      : null;
-    $admin_code = !empty($_POST['admin_code']) ? trim($_POST['admin_code']) : null;
+    $email      = trim((string) ($_POST['email'] ?? ''));
+    $password   = (string) ($_POST['password'] ?? '');
+    $role       = (string) ($_POST['role'] ?? '');
+    $fname      = trim((string) ($_POST['first_name'] ?? ''));
+    $mname      = trim((string) ($_POST['middle_name'] ?? ''));
+    $lname      = trim((string) ($_POST['last_name'] ?? ''));
+    $phone      = !empty($_POST['phone'])      ? trim((string) $_POST['phone'])      : null;
+    $admin_code = !empty($_POST['admin_code']) ? trim((string) $_POST['admin_code']) : '';
 
     // ── ROLE-SPECIFIC FIELDS ─────────────────────────────────────────────
-    $dept       = !empty($_POST['dept_id'])        ? $_POST['dept_id']                : null;
-    $snum       = !empty($_POST['student_number']) ? trim($_POST['student_number'])   : null;
-    $year_level = !empty($_POST['year_level'])     ? $_POST['year_level']             : null;
-    $section    = !empty($_POST['section'])        ? $_POST['section']                : null;
-    $position   = ($role === 'organizer' && !empty($_POST['position'])) ? $_POST['position'] : null;
+    $isMember   = in_array($role, ['student', 'organizer'], true);
+    $dept       = ($isMember && !empty($_POST['dept_id']))        ? (int) $_POST['dept_id']                   : null;
+    $snum       = ($isMember && !empty($_POST['student_number'])) ? trim((string) $_POST['student_number'])   : null;
+    $year_level = ($isMember && !empty($_POST['year_level']))     ? (string) $_POST['year_level']             : null;
+    $section    = ($isMember && !empty($_POST['section']))        ? (string) $_POST['section']                : null;
+    $position   = ($role === 'organizer' && !empty($_POST['position'])) ? (string) $_POST['position'] : null;
 
-    $org_id  = (in_array($role, ['student','organizer']) && !empty($_POST['org_id']))  ? $_POST['org_id']  : null;
-    $club_id = (in_array($role, ['student','organizer']) && !empty($_POST['club_id'])) ? $_POST['club_id'] : null;
+    $org_id  = ($isMember && !empty($_POST['org_id']))  ? (int) $_POST['org_id']  : null;
+    $club_id = ($isMember && !empty($_POST['club_id'])) ? (int) $_POST['club_id'] : null;
+
+    $allowedYears     = ['1st Year', '2nd Year', '3rd Year', '4th Year'];
+    $allowedPositions = ['Governor', 'Vice Governor', 'Mayor', 'Vice Mayor', 'Treasurer',
+                         'Secretary', 'Auditor', 'Councilor', 'Board Members'];
 
     // ── BASIC VALIDATION ─────────────────────────────────────────────────
-    if ($role === 'organizer' && !empty($org_id) && !empty($club_id)) {
-        $message      = "As an Organizer you can only choose one: an Organization OR a Club — not both.";
-        $message_type = "error";
+    $basicError = '';
+    if (!in_array($role, ['student', 'organizer', 'admin'], true)) {
+        $basicError = "Please choose a valid role.";
+    } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 150) {
+        $basicError = "Please enter a valid email address.";
+    } elseif ($fname === '' || $lname === '' || mb_strlen($fname) > 100 || mb_strlen($mname) > 100 || mb_strlen($lname) > 100) {
+        $basicError = "First and last name are required (max 100 characters each).";
+    } elseif ($phone !== null && !preg_match('/^\+?[0-9][0-9 \-]{6,18}$/', $phone)) {
+        $basicError = "Please enter a valid phone number.";
+    } elseif (strlen($password) < 8 || !preg_match('/[@#_%$!]/', $password)
+              || !preg_match('/[A-Z]/', $password) || !preg_match('/[0-9]/', $password)) {
+        // Same rules as the checklist shown on the form.
+        $basicError = "Password must be at least 8 characters and include an uppercase letter, a number and a special character (@#_%\$!).";
+    } elseif ($role === 'admin' && $adminSecretKey === '') {
+        $basicError = "Admin self-registration is disabled. Please ask an existing administrator to create your account.";
+    } elseif ($role === 'admin' && !hash_equals($adminSecretKey, $admin_code)) {
+        // FIX: previously an EMPTY key skipped this check, letting anyone register as admin.
+        $basicError = "Invalid Admin Secret Key. Access denied.";
+    } elseif ($isMember && !$dept) {
+        $basicError = "Please select your department.";
+    } elseif ($isMember && (!$snum || !$year_level || !$section)) {
+        $basicError = "Student number, year level and section are required.";
+    } elseif ($isMember && !in_array($year_level, $allowedYears, true)) {
+        $basicError = "Please choose a valid year level.";
+    } elseif ($isMember && !preg_match('/^[A-Za-z0-9 \-]{1,50}$/', $section)) {
+        $basicError = "Please choose a valid section.";
+    } elseif ($role === 'organizer' && !empty($org_id) && !empty($club_id)) {
+        $basicError = "As an Organizer you can only choose one: an Organization OR a Club — not both.";
+    } elseif ($role === 'organizer' && empty($org_id) && empty($club_id)) {
+        $basicError = "As an Organizer you must choose the Organization or Club you represent.";
+    } elseif ($role === 'organizer' && (!$position || !in_array($position, $allowedPositions, true))) {
+        $basicError = "Please choose a valid position.";
+    } elseif (!sems_rate_limit('register:' . sems_client_ip(), 10, 3600)) {
+        $basicError = "Too many registration attempts from your network. Please try again later.";
+    }
 
-    } elseif (strlen($password) < 8 || !preg_match('/[@#_%$!]/', $password)) {
-        $message      = "Password must be at least 8 characters and contain at least one special character (@#_%\$!).";
-        $message_type = "error";
-
-    } elseif ($role === 'admin' && !empty($admin_code) && $admin_code !== ADMIN_SECRET_KEY) {
-        $message      = "Invalid Admin Secret Key. Access denied.";
+    if ($basicError !== '') {
+        $message      = $basicError;
         $message_type = "error";
 
     } else {
 
-        // ── PROFILE IMAGE UPLOAD ─────────────────────────────────────────
-        $img_data       = null;
-        $has_file_error = false;
-
-        if ($_FILES['profile_image']['error'] === UPLOAD_ERR_OK) {
-            if ($_FILES['profile_image']['size'] > 2 * 1024 * 1024) {
-                $message        = "Profile image must be 2 MB or smaller (server limit).";
-                $message_type   = "error";
-                $has_file_error = true;
-            } else {
-                $img_data = file_get_contents($_FILES['profile_image']['tmp_name']);
-            }
-        } elseif ($_FILES['profile_image']['error'] === UPLOAD_ERR_NO_FILE) {
-            $message        = "Please select a profile image.";
-            $message_type   = "error";
-            $has_file_error = true;
-        } else {
-            $message        = "File upload failed (code: " . $_FILES['profile_image']['error'] . ").";
-            $message_type   = "error";
-            $has_file_error = true;
+        // ── PROFILE IMAGE UPLOAD (type + size validated) ─────────────────
+        $img_error      = null;
+        $img_data       = sems_read_image_upload($_FILES['profile_image'] ?? null, 2 * 1024 * 1024, $img_error);
+        $has_file_error = ($img_data === null);
+        if ($has_file_error) {
+            $message      = $img_error === 'Please select an image.' ? "Please select a profile image." : "Profile image: " . $img_error;
+            $message_type = "error";
         }
 
         if (!$has_file_error) {
 
-            // ── ORG/CLUB LOGO UPLOAD ─────────────────────────────────────
+            // ── ORG/CLUB LOGO UPLOAD (optional, validated) ───────────────
             $org_logo_data  = null;
             $club_logo_data = null;
+            $logo_err       = null;
 
-            if (isset($_FILES['org_logo']) && $_FILES['org_logo']['error'] === UPLOAD_ERR_OK) {
-                if ($_FILES['org_logo']['size'] <= 2 * 1024 * 1024) {
-                    $org_logo_data = file_get_contents($_FILES['org_logo']['tmp_name']);
-                }
+            if (isset($_FILES['org_logo']) && $_FILES['org_logo']['error'] !== UPLOAD_ERR_NO_FILE) {
+                $org_logo_data = sems_read_image_upload($_FILES['org_logo'], 2 * 1024 * 1024, $logo_err);
             }
-
-            if (isset($_FILES['club_logo']) && $_FILES['club_logo']['error'] === UPLOAD_ERR_OK) {
-                if ($_FILES['club_logo']['size'] <= 2 * 1024 * 1024) {
-                    $club_logo_data = file_get_contents($_FILES['club_logo']['tmp_name']);
-                }
+            if (isset($_FILES['club_logo']) && $_FILES['club_logo']['error'] !== UPLOAD_ERR_NO_FILE) {
+                $club_logo_data = sems_read_image_upload($_FILES['club_logo'], 2 * 1024 * 1024, $logo_err);
             }
 
             try {
                 $validation_failed = false;
+
+                // VALIDATION #0 — referenced department / org / club must exist and be active
+                if ($isMember) {
+                    $d = $pdo->prepare("SELECT 1 FROM departments WHERE dept_id = ?");
+                    $d->execute([$dept]);
+                    if (!$d->fetchColumn()) {
+                        $message = "Please select a valid department."; $message_type = "error"; $validation_failed = true;
+                    }
+                    if (!$validation_failed && $org_id) {
+                        $o = $pdo->prepare("SELECT 1 FROM organizations WHERE org_id = ? AND deleted_at IS NULL");
+                        $o->execute([$org_id]);
+                        if (!$o->fetchColumn()) {
+                            $message = "The selected organization is not available."; $message_type = "error"; $validation_failed = true;
+                        }
+                    }
+                    if (!$validation_failed && $club_id) {
+                        $c = $pdo->prepare("SELECT 1 FROM clubs WHERE club_id = ? AND deleted_at IS NULL");
+                        $c->execute([$club_id]);
+                        if (!$c->fetchColumn()) {
+                            $message = "The selected club is not available."; $message_type = "error"; $validation_failed = true;
+                        }
+                    }
+                }
 
                 // VALIDATION #1 — EMAIL UNIQUENESS
                 $chk = $pdo->prepare("SELECT user_id FROM users WHERE email = ? LIMIT 1");
@@ -218,6 +273,7 @@ if (isset($_POST['register'])) {
 
                 // ── DATABASE INSERTS ─────────────────────────────────────
                 if (!$validation_failed) {
+                    $pass_hash = password_hash($password, PASSWORD_DEFAULT);
                     $pdo->beginTransaction();
 
                     if ($role === 'admin') {
@@ -267,7 +323,8 @@ if (isset($_POST['register'])) {
                         $s->execute();
 
                         // QR CODE GENERATION
-                        $qr_val = "USER_" . $user_id;
+                        // Unguessable QR token (old format USER_<id> was predictable/forgeable)
+                        $qr_val = "USER_" . $user_id . "_" . bin2hex(random_bytes(12));
                         $s = $pdo->prepare("INSERT INTO student_qr_codes (user_id, qr_value) VALUES (?, ?)");
                         $s->execute([$user_id, $qr_val]);
 
@@ -277,7 +334,8 @@ if (isset($_POST['register'])) {
 
                     // ORG LOGO UPDATE
                     if ($role === 'organizer' && !empty($org_id) && $org_logo_data !== null) {
-                        $upd = $pdo->prepare("UPDATE organizations SET logo = ? WHERE org_id = ?");
+                        // Only fill a MISSING logo — a new registrant must not replace an existing one
+                        $upd = $pdo->prepare("UPDATE organizations SET logo = ? WHERE org_id = ? AND (logo IS NULL OR logo = '')");
                         $upd->bindValue(1, $org_logo_data, PDO::PARAM_STR);
                         $upd->bindValue(2, $org_id, PDO::PARAM_INT);
                         $upd->execute();
@@ -285,7 +343,7 @@ if (isset($_POST['register'])) {
 
                     // CLUB LOGO UPDATE
                     if ($role === 'organizer' && !empty($club_id) && $club_logo_data !== null) {
-                        $upd = $pdo->prepare("UPDATE clubs SET logo = ? WHERE club_id = ?");
+                        $upd = $pdo->prepare("UPDATE clubs SET logo = ? WHERE club_id = ? AND (logo IS NULL OR logo = '')");
                         $upd->bindValue(1, $club_logo_data, PDO::PARAM_STR);
                         $upd->bindValue(2, $club_id, PDO::PARAM_INT);
                         $upd->execute();
@@ -312,14 +370,17 @@ if (isset($_POST['register'])) {
                         $message = "Student number already exists! It must be unique across all students and organizers.";
                     }
                     $message_type = "error";
+                } elseif ($e->getCode() === '23000') {
+                    $message      = "Registration failed: an account with these details already exists.";
+                    $message_type = "error";
                 } else {
-                    $message      = "Registration failed: " . $e->getMessage();
+                    $message      = sems_db_error($e, "Registration failed. Please try again.");
                     $message_type = "error";
                 }
 
             } catch (Exception $e) {
                 if ($pdo->inTransaction()) $pdo->rollBack();
-                $message      = "Registration failed: " . $e->getMessage();
+                $message      = sems_db_error($e, "Registration failed. Please try again.");
                 $message_type = "error";
             }
         }
@@ -331,42 +392,59 @@ if (isset($_POST['register'])) {
    ═══════════════════════════════════════════════════════════════════════ */
 if (isset($_POST['login'])) {
 
-    $email = trim($_POST['email']);
-    $pass  = $_POST['password'];
+    $email = trim((string) ($_POST['email'] ?? ''));
+    $pass  = (string) ($_POST['password'] ?? '');
 
-    $stmt = $pdo->prepare("SELECT * FROM users WHERE email = ?");
-    $stmt->execute([$email]);
-    $user = $stmt->fetch();
+    // Brute-force protection: per account+IP and per IP.
+    $rlAccount = 'login:' . strtolower($email) . '|' . sems_client_ip();
+    $rlIp      = 'login-ip:' . sems_client_ip();
 
-    if (!$user) {
-    $message      = "Your email is incorrect. No account found with that email address.";
-    $message_type = "error";
-
-} elseif (!password_verify($pass, $user['password'])) {
-    $message      = "Your password is incorrect. Please try again.";
-    $message_type = "error";
-
-} else {
-    if (!empty($user['deleted_at'])) {
-        $message      = "Your account has been archived by the administrator. Please contact your admin for assistance.";
+    if (!sems_rate_limit($rlAccount, 5, 900, false) || !sems_rate_limit($rlIp, 30, 900, false)) {
+        $message      = "Too many failed sign-in attempts. Please wait 15 minutes and try again.";
         $message_type = "error";
-
     } else {
-        $_SESSION['user_id'] = $user['user_id'];
-        $_SESSION['role']    = $user['role'];
+        $stmt = $pdo->prepare("SELECT user_id, password, role, deleted_at FROM users WHERE email = ? LIMIT 1");
+        $stmt->execute([$email]);
+        $user = $stmt->fetch();
 
-        if ($user['role'] === 'admin') {
-            $target = "/admin/admin_dashboard.php";
-        } elseif ($user['role'] === 'organizer') {
-            $target = "/organizer/organizer_panel.php";
+        if (!$user || !password_verify($pass, $user['password'])) {
+            // Same message for unknown email and wrong password (prevents account enumeration).
+            sems_rate_limit($rlAccount, 5, 900);
+            sems_rate_limit($rlIp, 30, 900);
+            $message      = "Incorrect email or password. Please try again.";
+            $message_type = "error";
+
+        } elseif (!empty($user['deleted_at'])) {
+            $message      = "Your account has been archived by the administrator. Please contact your admin for assistance.";
+            $message_type = "error";
+
         } else {
-            $target = "/student/student_dashboard.php";
-        }
+            sems_rate_limit_clear($rlAccount);
 
-        header("Location: $target");
-        exit;
+            // Transparently upgrade old hashes.
+            if (password_needs_rehash($user['password'], PASSWORD_DEFAULT)) {
+                $pdo->prepare("UPDATE users SET password = ? WHERE user_id = ?")
+                    ->execute([password_hash($pass, PASSWORD_DEFAULT), $user['user_id']]);
+            }
+
+            // Prevent session fixation: issue a fresh session id on login.
+            session_regenerate_id(true);
+            $_SESSION['user_id']         = (int) $user['user_id'];
+            $_SESSION['role']            = $user['role'];
+            $_SESSION['__last_activity'] = time();
+
+            if ($user['role'] === 'admin') {
+                $target = "/admin/admin_dashboard.php";
+            } elseif ($user['role'] === 'organizer') {
+                $target = "/organizer/organizer_panel.php";
+            } else {
+                $target = "/student/student_dashboard.php";
+            }
+
+            header("Location: $target");
+            exit;
+        }
     }
-}
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -551,14 +629,6 @@ $post_club     = $_POST['club_id']   ?? '';
                 <div id="loginSection">
                     <h1 class="form-title">Sign In</h1>
 
-                    <div class="flex justify-center gap-3 mb-4">
-                        <div class="social-btn"><i class="fa-brands fa-facebook-f"></i></div>
-                        <div class="social-btn"><i class="fa-brands fa-google"></i></div>
-                        <div class="social-btn"><i class="fa-brands fa-linkedin-in"></i></div>
-                    </div>
-
-                    <div class="or-divider">or use your account</div>
-
                     <form method="POST" class="flex flex-col gap-3 mt-1" id="loginForm" autocomplete="off">
 
                         <div class="email-suggest-wrap">
@@ -598,14 +668,6 @@ $post_club     = $_POST['club_id']   ?? '';
                 <!-- ═══ REGISTRATION FORM ═══ -->
                 <div id="registerSection" class="hidden">
                     <h1 class="form-title">Create Account</h1>
-
-                    <div class="flex justify-center gap-3 mb-4">
-                        <div class="social-btn"><i class="fa-brands fa-facebook-f"></i></div>
-                        <div class="social-btn"><i class="fa-brands fa-google"></i></div>
-                        <div class="social-btn"><i class="fa-brands fa-linkedin-in"></i></div>
-                    </div>
-
-                    <div class="or-divider">or use your email for registration</div>
 
                     <form method="POST" enctype="multipart/form-data" class="flex flex-col gap-3" id="registerForm">
 
@@ -715,15 +777,15 @@ $post_club     = $_POST['club_id']   ?? '';
                         </div>
 
                         <div id="adminKeyWrap" class="role-field hidden-field">
-                            <div class="field-label">Admin Secret Key <span style="color:#94a3b8;font-weight:400;text-transform:none;"></span></div>
+                            <div class="field-label">Admin Secret Key <span style="color:#ef4444;">*</span></div>
                             <div class="input-wrap">
                                 <span class="icon"><i class="fa-solid fa-key"></i></span>
-                                <input type="password" name="admin_code" id="adminCodeInput" placeholder="Enter secret key if provided" autocomplete="new-password">
+                                <input type="password" name="admin_code" id="adminCodeInput" placeholder="Enter the admin secret key" autocomplete="new-password">
                                 <button type="button" class="eye-btn" onclick="toggleEye('adminCodeInput','adminKeyEyeIcon')" tabindex="-1">
                                     <i class="fa-regular fa-eye" id="adminKeyEyeIcon"></i>
                                 </button>
                             </div>
-                            <p style="font-size:11px;color:#c7d0dd;margin-top:4px;"><i class="fa-solid fa-circle-info" style="color:#6366f1;"></i> Leave blank if no key was given to you.</p>
+                            <p style="font-size:11px;color:#64748b;margin-top:4px;"><i class="fa-solid fa-circle-info" style="color:#6366f1;"></i> Required. Get this key from your system administrator.</p>
                         </div>
 
                         <!-- SECTION: ACADEMIC DETAILS -->
@@ -824,7 +886,7 @@ $post_club     = $_POST['club_id']   ?? '';
                                             <option value="">Select Organization</option>
                                             <?php
                                             try {
-                                                $org_stmt = $pdo->query("SELECT org_id, org_name FROM organizations");
+                                                $org_stmt = $pdo->query("SELECT org_id, org_name FROM organizations WHERE deleted_at IS NULL ORDER BY org_name");
                                                 while ($org_row = $org_stmt->fetch()) {
                                                     $sel = ($post_org == $org_row['org_id']) ? 'selected' : '';
                                                     echo "<option value='{$org_row['org_id']}' {$sel}>" . htmlspecialchars($org_row['org_name']) . "</option>";
@@ -843,7 +905,7 @@ $post_club     = $_POST['club_id']   ?? '';
                                             <option value="">Select Club</option>
                                             <?php
                                             try {
-                                                $club_stmt = $pdo->query("SELECT club_id, club_name FROM clubs");
+                                                $club_stmt = $pdo->query("SELECT club_id, club_name FROM clubs WHERE deleted_at IS NULL ORDER BY club_name");
                                                 while ($club_row = $club_stmt->fetch()) {
                                                     $sel = ($post_club == $club_row['club_id']) ? 'selected' : '';
                                                     echo "<option value='{$club_row['club_id']}' {$sel}>" . htmlspecialchars($club_row['club_name']) . "</option>";
