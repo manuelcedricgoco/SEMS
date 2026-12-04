@@ -4,7 +4,7 @@
  *  student_myqr.php — SEMS (Redesigned)
  * ============================================================
  */
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'student') {
@@ -62,7 +62,9 @@ $profileInitials = strtoupper(
 ) ?: 'S';
 
 // ── QR CODE DATA ──────────────────────────────────────────────
-$qrContent = "USER_ID: $uid | Student: $welcomeName | Yr/Sec: $yearLevel-$section";
+// Same unguessable token format used at registration (never derive it from
+// the user id or personal details alone — the scanner trusts this value).
+$qrContent = 'USER_' . $uid . '_' . bin2hex(random_bytes(12));
 
 $stmtQR = $pdo->prepare("SELECT qr_value FROM student_qr_codes WHERE user_id = :uid LIMIT 1");
 $stmtQR->execute(['uid' => $uid]);

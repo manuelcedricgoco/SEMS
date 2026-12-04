@@ -4,8 +4,9 @@
  * ============================================================ */
 
 // ── SECTION 1 — SESSION AT DATABASE ──────────────────────────
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
+require_once __DIR__ . '/../includes/event_helpers.php';
 
 // ── SECTION 2 — AUTHENTICATION GUARD ─────────────────────────
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'organizer') {
@@ -307,33 +308,83 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['submit_event'])) {
         $deptId = isset($organizerRow['dept_id']) && $organizerRow['dept_id']!==null ? (int)$organizerRow['dept_id'] : null;
         $orgId  = $organizerOrgId;
 
-        if ($title && $start && $end && $venueId && $typeId) {
-            if ($eventClubId>0 && empty($requiredDepts) && $organizerType!=='club') {
-                $formError = 'When a club is selected, choose at least one required department.';
-            }
-            if ($formError==='') {
-                try {
-                    $pdo->beginTransaction();
-                    $clubIdForInsert = $eventClubId>0 ? $eventClubId : null;
-                    $ins = $pdo->prepare("
-                        INSERT INTO events
-                            (title,description,event_type_id,venue_id,organizer_id,
-                             dept_id,org_id,club_id,start_datetime,end_datetime,is_restricted,status)
-                        VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending')
-                    ");
-                    $ins->execute([$title,$desc,$typeId,$venueId,$uid,$deptId,$orgId,$clubIdForInsert,$start,$end,$isRestricted]);
-                    $eventId = $pdo->lastInsertId();
+        // Only real department ids, de-duplicated.
+        $validDeptIds  = array_map('intval', $pdo->query("SELECT dept_id FROM departments")->fetchAll(PDO::FETCH_COLUMN));
+        $requiredDepts = array_values(array_unique(array_filter(
+            array_map('intval', (array)$requiredDepts),
+            fn($d) => in_array($d, $validDeptIds, true)
+        )));
 
-                    if (!empty($requiredDepts)) {
-                        $deptIns = $pdo->prepare("INSERT INTO event_departments (event_id,dept_id) VALUES (?,?)");
-                        foreach ($requiredDepts as $reqDeptId) { $deptIns->execute([$eventId,(int)$reqDeptId]); }
-                    }
-                    $pdo->commit();
-                    $successMsg = urlencode('Event submitted for approval. Students will be auto-registered once an admin approves the event.');
-                    header("Location: ".$_SERVER['PHP_SELF']."?success=".$successMsg); exit();
-                } catch (Exception $e) { $pdo->rollBack(); $formError='Failed to submit event. '.$e->getMessage(); }
+        $startTs = strtotime((string)$start);
+        $endTs   = strtotime((string)$end);
+
+        if (!$title || !$start || !$end || !$venueId || !$typeId) {
+            $formError = 'Please fill in all required fields.';
+        } elseif (mb_strlen($title) > 150) {
+            $formError = 'Title must be 150 characters or fewer.';
+        } elseif (mb_strlen($desc) > 5000) {
+            $formError = 'Description must be 5000 characters or fewer.';
+        } elseif ($startTs === false || $endTs === false) {
+            $formError = 'Please enter valid start and end date/times.';
+        } elseif ($endTs <= $startTs) {
+            $formError = 'The event must end after it starts.';
+        } elseif ($startTs < time() - 300) {
+            $formError = 'The start date/time cannot be in the past.';
+        } elseif ($deptId === null) {
+            $formError = 'Your account has no department. Please ask an administrator to set it.';
+        } elseif ($eventClubId>0 && empty($requiredDepts) && $organizerType!=='club') {
+            $formError = 'When a club is selected, choose at least one required department.';
+        } elseif ($organizerType==='free_org' && $isRestricted && empty($requiredDepts) && $eventClubId===0) {
+            $formError = 'A restricted event needs at least one required department.';
+        } else {
+            $vChk = $pdo->prepare("SELECT 1 FROM venues WHERE venue_id = ?");
+            $vChk->execute([$venueId]);
+            $tChk = $pdo->prepare("SELECT 1 FROM event_types WHERE type_id = ?");
+            $tChk->execute([$typeId]);
+            if (!$vChk->fetchColumn() || !$tChk->fetchColumn()) {
+                $formError = 'Please choose a valid venue and event type.';
+            } else {
+                // Venue conflict: another approved, active event already uses
+                // this venue during an overlapping time window.
+                $clash = $pdo->prepare("
+                    SELECT title FROM events
+                    WHERE venue_id = ? AND status = 'approved' AND deleted_at IS NULL
+                      AND start_datetime < ? AND end_datetime > ?
+                    LIMIT 1
+                ");
+                $clash->execute([$venueId, date('Y-m-d H:i:s', $endTs), date('Y-m-d H:i:s', $startTs)]);
+                if ($clashTitle = $clash->fetchColumn()) {
+                    $formError = 'The selected venue is already booked for "' . $clashTitle . '" during that time.';
+                }
             }
-        } else { $formError='Please fill in all required fields.'; }
+        }
+
+        if ($formError==='') {
+            try {
+                $pdo->beginTransaction();
+                $clubIdForInsert = $eventClubId>0 ? $eventClubId : null;
+                $ins = $pdo->prepare("
+                    INSERT INTO events
+                        (title,description,event_type_id,venue_id,organizer_id,
+                         dept_id,org_id,club_id,start_datetime,end_datetime,is_restricted,status)
+                    VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending')
+                ");
+                $ins->execute([$title,$desc,$typeId,$venueId,$uid,$deptId,$orgId,$clubIdForInsert,
+                               date('Y-m-d H:i:s', $startTs), date('Y-m-d H:i:s', $endTs),$isRestricted]);
+                $eventId = $pdo->lastInsertId();
+
+                if (!empty($requiredDepts)) {
+                    $deptIns = $pdo->prepare("INSERT INTO event_departments (event_id,dept_id) VALUES (?,?)");
+                    foreach ($requiredDepts as $reqDeptId) { $deptIns->execute([$eventId,(int)$reqDeptId]); }
+                }
+                $pdo->commit();
+                $successMsg = urlencode('Event submitted for approval. Students will be auto-registered once an admin approves the event.');
+                header("Location: ".$_SERVER['PHP_SELF']."?success=".$successMsg); exit();
+            } catch (Exception $e) {
+                if ($pdo->inTransaction()) $pdo->rollBack();
+                $formError = sems_db_error($e, 'Failed to submit event. Please try again.');
+            }
+        }
     }
 }
 if (!empty($_GET['success'])) $formSuccess = htmlspecialchars(urldecode($_GET['success']));
@@ -357,15 +408,14 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['delete_event'])) {
                 elseif ($myClubId && !empty($eventOwner['club_id']) && (int)$eventOwner['club_id']===$myClubId) $canDelete=true;
             }
             if ($canDelete) {
-                $pdo->beginTransaction();
-                $pdo->prepare("DELETE FROM registrations WHERE event_id=?")->execute([$deleteId]);
+                // Registrations are kept (hidden while archived) so restoring
+                // the event brings back voluntary registrations too.
                 $pdo->prepare("UPDATE events SET deleted_at=NOW(), deleted_by=? WHERE event_id=?")->execute([$uid,$deleteId]);
-                $pdo->commit();
                 header("Location: ".$_SERVER['PHP_SELF']."?deleted=1"); exit();
             } else { $formError='Not authorised to delete this event.'; }
         } catch (Exception $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
-            $formError='Failed to archive event. '.$e->getMessage();
+            $formError=sems_db_error($e,'Failed to archive event.');
         }
     }
 }
@@ -401,30 +451,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['restore_event'])) {
                 $pdo->prepare("UPDATE events SET deleted_at=NULL, deleted_by=NULL WHERE event_id=?")->execute([$restoreId]);
 
                 if ($evRow['status']==='approved') {
-                    $evDetail = $pdo->prepare("SELECT club_id, is_restricted FROM events WHERE event_id=?");
-                    $evDetail->execute([$restoreId]);
-                    $ev = $evDetail->fetch(PDO::FETCH_ASSOC);
-
-                    if (!empty($ev['club_id'])) {
-                        $pdo->prepare("
-                            INSERT IGNORE INTO registrations (event_id, user_id, registered_at)
-                            SELECT ?, u.user_id, NOW()
-                            FROM users u
-                            WHERE u.club_id=? AND u.role='student'
-                        ")->execute([$restoreId, (int)$ev['club_id']]);
-                    } elseif (!empty($ev['is_restricted'])) {
-                        $deptStmt = $pdo->prepare("SELECT dept_id FROM event_departments WHERE event_id=?");
-                        $deptStmt->execute([$restoreId]);
-                        $deptIds = $deptStmt->fetchAll(PDO::FETCH_COLUMN);
-                        foreach ($deptIds as $dId) {
-                            $pdo->prepare("
-                                INSERT IGNORE INTO registrations (event_id, user_id, registered_at)
-                                SELECT ?, u.user_id, NOW()
-                                FROM users u
-                                WHERE u.dept_id=? AND u.role='student'
-                            ")->execute([$restoreId, (int)$dId]);
-                        }
-                    }
+                    sems_auto_register_event($pdo, $restoreId);
                 }
 
                 $pdo->commit();
@@ -486,8 +513,8 @@ $evQ = $pdo->prepare("
     LEFT JOIN profiles   creator_p ON e.organizer_id = creator_p.user_id
     LEFT JOIN (
         SELECT ea.event_id, ea.remarks,
-               CONCAT(p.first_name,' ',p.last_name) AS approved_by_name, ea.approved_at
-        FROM event_approvals ea LEFT JOIN profiles p ON ea.admin_id=p.user_id
+               COALESCE(CONCAT(adm.first_name,' ',adm.last_name), 'System') AS approved_by_name, ea.approved_at
+        FROM event_approvals ea LEFT JOIN admin adm ON ea.admin_id=adm.user_id
         WHERE ea.approval_id IN (SELECT MAX(approval_id) FROM event_approvals GROUP BY event_id)
     ) ea ON e.event_id = ea.event_id
     WHERE $eventWhere AND e.deleted_at IS NULL
@@ -519,6 +546,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['submit_announcement']))
         $annBody  = trim($_POST['ann_body']  ?? '');
         if ($annTitle==='' || $annBody==='') {
             $annFormError = 'Title and body are required.';
+        } elseif (mb_strlen($annTitle) > 200 || mb_strlen($annBody) > 10000) {
+            $annFormError = 'Title (max 200) or body (max 10,000 characters) is too long.';
         } else {
             try {
                 $pdo->prepare("
@@ -526,7 +555,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['submit_announcement']))
                     VALUES (?,?,?,?,?,?,?,?)
                 ")->execute([$annTitle,$annBody,$uid,$annOrgId,$annClubId,$annDeptId,$annVisibility,isset($_POST['ann_pinned'])?1:0]);
                 header("Location: ".$_SERVER['PHP_SELF']."?ann_success=1#announcements"); exit();
-            } catch (Exception $e) { $annFormError='Failed to post announcement. '.$e->getMessage(); }
+            } catch (Exception $e) { $annFormError=sems_db_error($e,'Failed to post announcement.'); }
         }
     }
 }
@@ -549,7 +578,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['delete_announcement']))
                 $pdo->prepare("UPDATE announcements SET deleted_at=NOW(), deleted_by=? WHERE announcement_id=?")->execute([$uid,$delAnnId]);
                 header("Location: ".$_SERVER['PHP_SELF']."?ann_deleted=1"); exit();
             } else { $annFormError='Not authorised to delete this announcement.'; }
-        } catch (Exception $e) { $annFormError='Failed to archive announcement. '.$e->getMessage(); }
+        } catch (Exception $e) { $annFormError=sems_db_error($e,'Failed to archive announcement.'); }
     }
 }
 $annDeleted = !empty($_GET['ann_deleted']);

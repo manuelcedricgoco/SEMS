@@ -2,7 +2,7 @@
 // ============================================================
 // SIMULAN ANG SESSION at i-load ang database connection
 // ============================================================
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 // ============================================================
@@ -168,46 +168,74 @@ $registrations = $stmt->fetchColumn();
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_scan'])) {
     header('Content-Type: application/json');
 
-    $qrValue  = trim($_POST['qr_value']  ?? '');
+    $qrValue  = trim((string) ($_POST['qr_value'] ?? ''));
     $eventId  = (int)($_POST['event_id'] ?? 0);
-    $scanType = $_POST['scan_type']       ?? 'login';
+    $scanType = ($_POST['scan_type'] ?? 'login') === 'logout' ? 'logout' : 'login';
 
-    $proofImageB64 = trim($_POST['proof_image'] ?? '');
+    $proofImageB64 = trim((string) ($_POST['proof_image'] ?? ''));
     $proofImageBin = '';
-    if ($proofImageB64 !== '') {
+    if ($proofImageB64 !== '' && strlen($proofImageB64) <= 4 * 1024 * 1024) {
+        // Accept both raw base64 and data: URLs.
+        if (strpos($proofImageB64, 'base64,') !== false) {
+            $proofImageB64 = substr($proofImageB64, strpos($proofImageB64, 'base64,') + 7);
+        }
         $decoded = base64_decode($proofImageB64, true);
         if ($decoded !== false) {
             $finfo     = finfo_open(FILEINFO_MIME_TYPE);
             $proofMime = finfo_buffer($finfo, $decoded);
-            if ($proofMime && strpos($proofMime, 'image/') === 0) {
+            if (in_array($proofMime, ['image/jpeg', 'image/png', 'image/webp'], true)) {
                 $proofImageBin = $decoded;
             }
         }
     }
 
-    if (!$qrValue || !$eventId) {
+    if ($qrValue === '' || !$eventId || strlen($qrValue) > 255) {
         echo json_encode(['success' => false, 'message' => 'Invalid input']);
         exit();
     }
 
+    // ── AUTHORIZATION: the event must belong to this organizer's org/club,
+    //    be approved, not archived, and be running today. ─────────────────
+    $evAuthParams = [];
+    $evAuthWhere  = buildOrgEventWhere('e', $uid, $myOrgId, $myClubId, $evAuthParams);
+    $evAuthParams[] = $eventId;
     $archiveCheckQ = $pdo->prepare("
-        SELECT status, deleted_at FROM events WHERE event_id = ?
+        SELECT e.status, e.deleted_at, DATE(e.start_datetime) AS start_d, DATE(e.end_datetime) AS end_d
+        FROM events e
+        WHERE $evAuthWhere AND e.event_id = ?
     ");
-    $archiveCheckQ->execute([$eventId]);
+    $archiveCheckQ->execute($evAuthParams);
     $archiveCheckRow = $archiveCheckQ->fetch(PDO::FETCH_ASSOC);
 
-    if (!$archiveCheckRow || !empty($archiveCheckRow['deleted_at'])) {
+    if (!$archiveCheckRow) {
+        echo json_encode(['success' => false, 'message' => 'Event not found or you are not allowed to take attendance for it.']);
+        exit();
+    }
+    if (!empty($archiveCheckRow['deleted_at'])) {
         echo json_encode([
             'success' => false,
             'message' => 'This event is archived and no longer accepts attendance.'
         ]);
         exit();
     }
+    if ($archiveCheckRow['status'] !== 'approved') {
+        echo json_encode(['success' => false, 'message' => 'Attendance can only be taken for approved events.']);
+        exit();
+    }
+    $todayD = date('Y-m-d');
+    if ($todayD < $archiveCheckRow['start_d'] || $todayD > $archiveCheckRow['end_d']) {
+        echo json_encode(['success' => false, 'message' => 'Attendance can only be taken while the event is ongoing.']);
+        exit();
+    }
 
     try {
         $pdo->beginTransaction();
 
-        $qrQ = $pdo->prepare("SELECT user_id FROM student_qr_codes WHERE qr_value = ?");
+        $qrQ = $pdo->prepare("
+            SELECT q.user_id FROM student_qr_codes q
+            JOIN users u ON u.user_id = q.user_id AND u.deleted_at IS NULL
+            WHERE q.qr_value = ?
+        ");
         $qrQ->execute([$qrValue]);
         $qrRow = $qrQ->fetch(PDO::FETCH_ASSOC);
 
@@ -215,7 +243,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_scan'])) {
             $snQ = $pdo->prepare("
                 SELECT u.user_id FROM users u
                 JOIN profiles p ON u.user_id = p.user_id
-                WHERE p.student_number = ?
+                WHERE p.student_number = ? AND u.deleted_at IS NULL
             ");
             $snQ->execute([$qrValue]);
             $snRow = $snQ->fetch(PDO::FETCH_ASSOC);
@@ -225,7 +253,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_scan'])) {
                 $onQ = $pdo->prepare("
                     SELECT u.user_id FROM users u
                     JOIN organizer o ON u.user_id = o.user_id
-                    WHERE o.student_number = ?
+                    WHERE o.student_number = ? AND u.deleted_at IS NULL
                 ");
                 $onQ->execute([$qrValue]);
                 $onRow = $onQ->fetch(PDO::FETCH_ASSOC);
@@ -266,10 +294,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_scan'])) {
         $checkQ = $pdo->prepare("
             SELECT attendance_id, login_time, logout_time
             FROM attendance
-            WHERE event_id = ? AND user_id = ? AND scan_time = CURDATE()
+            WHERE event_id = ? AND user_id = ?
+            FOR UPDATE
         ");
         $checkQ->execute([$eventId, $studentId]);
         $existing = $checkQ->fetch(PDO::FETCH_ASSOC);
+
+        // A logout scan needs a prior login for this event; otherwise the row could
+        // never count as "Present" and usually means the wrong mode was selected.
+        if ($scanType === 'logout' && (!$existing || empty($existing['login_time']))) {
+            $pdo->rollBack();
+            echo json_encode([
+                'success' => false,
+                'name'    => $student['name'],
+                'message' => "{$student['name']} has not logged in to this event yet. Scan a login first.",
+            ]);
+            exit();
+        }
 
         if ($existing) {
             if ($scanType === 'login' && !empty($existing['login_time'])) {
@@ -321,19 +362,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['ajax_scan'])) {
                 $success = $attIns->execute([$uid, $existing['attendance_id']]);
             }
         } else {
-            if ($scanType === 'login') {
-                $attIns = $pdo->prepare("
-                    INSERT INTO attendance
-                        (event_id, user_id, year_level, section, proof_image, verified_by, login_time, logout_time, scan_time)
-                    VALUES (?, ?, ?, ?, ?, ?, NOW(), NULL, CURDATE())
-                ");
-            } else {
-                $attIns = $pdo->prepare("
-                    INSERT INTO attendance
-                        (event_id, user_id, year_level, section, proof_image, verified_by, login_time, logout_time, scan_time)
-                    VALUES (?, ?, ?, ?, ?, ?, NULL, NOW(), CURDATE())
-                ");
-            }
+            // Only a login can create the attendance row (logout requires one above).
+            $attIns = $pdo->prepare("
+                INSERT INTO attendance
+                    (event_id, user_id, year_level, section, proof_image, verified_by, login_time, logout_time, scan_time)
+                VALUES (?, ?, ?, ?, ?, ?, NOW(), NULL, CURDATE())
+            ");
             $success = $attIns->execute([
                 $eventId,
                 $studentId,
@@ -365,8 +399,8 @@ echo json_encode([
         }
 
     } catch (Exception $e) {
-        $pdo->rollBack();
-        echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'Could not record attendance. Please try again.')]);
     }
     exit();
 }

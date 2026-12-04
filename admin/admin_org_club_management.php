@@ -8,7 +8,7 @@
 // ═══════════════════════════════════════════════════════════════════════════════
 // SESSION & DATABASE
 // ═══════════════════════════════════════════════════════════════════════════════
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -69,7 +69,7 @@ if (
         echo json_encode(['success' => false, 'message' => 'Database operation failed']);
     } catch (Exception $e) {
         http_response_code(400);
-        echo json_encode(['success' => false, 'message' => $e->getMessage()]);
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'The change could not be saved. Please try again.')]);
     }
     exit();
 }
@@ -732,7 +732,7 @@ function processLogoUpload(array $file): string
 
                 <div class="flex items-center gap-3 pl-4 border-l border-gray-200 dark:border-slate-700">
                     <div class="hidden md:block text-right">
-                        <p class="text-sm font-semibold text-slate-900 dark:text-white leading-none"><?= $adminFullName ?></p>
+                        <p class="text-sm font-semibold text-slate-900 dark:text-white leading-none"><?= htmlspecialchars($adminFullName) ?></p>
                         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Administrator</p>
                     </div>
                     <div class="relative cursor-pointer">

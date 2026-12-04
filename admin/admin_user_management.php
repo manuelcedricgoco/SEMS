@@ -4,7 +4,7 @@
 //  File: admin/admin_user_management.php
 // ============================================================
 
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 // ── AUTH GUARD ───────────────────────────────────────────────
@@ -23,13 +23,25 @@ if (
 ) {
     header('Content-Type: application/json');
 
-    $input  = json_decode(file_get_contents('php://input'), true);
-    $action = $input['action'] ?? '';
+    $input  = json_decode(file_get_contents('php://input'), true) ?: [];
+    $action = (string) ($input['action'] ?? '');
     $userId = (int) ($input['userId'] ?? 0);
 
-    if (!$userId || ($action === 'delete' && $userId === $uid)) {
-        echo json_encode(['success' => false, 'message' => 'Invalid user ID']);
+    $fail = static function (string $msg) {
+        echo json_encode(['success' => false, 'message' => $msg]);
         exit();
+    };
+
+    if (!$userId || $userId === $uid) {
+        $fail('Invalid user ID');
+    }
+
+    // Admin accounts are not managed from this page (it only lists students/organizers).
+    $tgt = $pdo->prepare("SELECT user_id, role, org_id, club_id, deleted_at FROM users WHERE user_id = ?");
+    $tgt->execute([$userId]);
+    $target = $tgt->fetch(PDO::FETCH_ASSOC);
+    if (!$target || $target['role'] === 'admin') {
+        $fail('User not found.');
     }
 
     try {
@@ -58,60 +70,130 @@ if (
         }
 
         // ── PERMANENT DELETE ─────────────────────────────────
+        // FIX: previously the profile row was deleted BEFORE checking that the
+        // user was archived, so a non-archived user could lose their profile.
+        // Child rows (profiles, organizer, qr codes, registrations, ...) are
+        // removed by ON DELETE CASCADE.
         if ($action === 'permanent_delete') {
-            $pdo->prepare("DELETE FROM profiles WHERE user_id = :user_id")
-                ->execute(['user_id' => $userId]);
-            $stmt = $pdo->prepare("
-                DELETE FROM users WHERE user_id = :user_id AND deleted_at IS NOT NULL
-            ");
+            if (empty($target['deleted_at'])) {
+                $fail('Only archived users can be permanently deleted.');
+            }
+            $stmt = $pdo->prepare("DELETE FROM users WHERE user_id = :user_id AND deleted_at IS NOT NULL");
             $stmt->execute(['user_id' => $userId]);
             echo json_encode(['success' => $stmt->rowCount() > 0]);
             exit();
         }
 
-        // ── EDIT ROLE ────────────────────────────────────────
+        // ── EDIT ROLE / MEMBERSHIP / EMAIL ───────────────────
         if ($action === 'edit_role') {
-            $role   = $input['role']   ?? '';
-            $deptId = (int) ($input['deptId'] ?? 0);
-            $email  = $input['email']  ?? '';
+            $role   = (string) ($input['role'] ?? '');
+            $deptId = (int) ($input['deptId'] ?? 0) ?: null;
+            $email  = trim((string) ($input['email'] ?? ''));
+            $orgId  = (int) ($input['orgId']  ?? 0) ?: null;
+            $clubId = (int) ($input['clubId'] ?? 0) ?: null;
 
-            $stmt = $pdo->prepare("SELECT org_id, club_id FROM users WHERE user_id = :user_id");
-            $stmt->execute(['user_id' => $userId]);
-            $current = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!in_array($role, ['student', 'organizer', 'admin'], true)) $fail('Invalid role.');
+            if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) $fail('Please enter a valid email address.');
 
-            if (!empty($email)) {
-                $pdo->prepare("UPDATE users SET email = :email WHERE user_id = :user_id")
-                    ->execute(['email' => $email, 'user_id' => $userId]);
+            $dupe = $pdo->prepare("SELECT 1 FROM users WHERE email = ? AND user_id <> ?");
+            $dupe->execute([$email, $userId]);
+            if ($dupe->fetchColumn()) $fail('That email address is already used by another account.');
+
+            if ($deptId) {
+                $d = $pdo->prepare("SELECT 1 FROM departments WHERE dept_id = ?");
+                $d->execute([$deptId]);
+                if (!$d->fetchColumn()) $fail('Invalid department.');
+            }
+            if ($role !== 'admin' && !$deptId) $fail('Students and organizers must belong to a department.');
+            if ($orgId) {
+                $o = $pdo->prepare("SELECT 1 FROM organizations WHERE org_id = ?");
+                $o->execute([$orgId]);
+                if (!$o->fetchColumn()) $fail('Invalid organization.');
+            }
+            if ($clubId) {
+                $c = $pdo->prepare("SELECT 1 FROM clubs WHERE club_id = ?");
+                $c->execute([$clubId]);
+                if (!$c->fetchColumn()) $fail('Invalid club.');
             }
 
-            if ($role === 'student') {
-                $clubId = (int) ($input['clubId'] ?? $current['club_id'] ?? 0);
-                $pdo->prepare("
-                    UPDATE users SET role=:role, dept_id=:dept_id, org_id=NULL, club_id=:club_id WHERE user_id=:user_id
-                ")->execute(['role'=>$role,'dept_id'=>$deptId?:null,'club_id'=>$clubId?:null,'user_id'=>$userId]);
+            // Membership rules (same as registration):
+            //   student   → may belong to an organization AND/OR a club
+            //   organizer → represents exactly ONE organization OR ONE club
+            //   admin     → no membership
+            if ($role === 'organizer') {
+                if ($orgId && $clubId) $fail('An organizer can represent an Organization OR a Club — not both.');
+                if (!$orgId && !$clubId) $fail('Choose the Organization or Club this organizer represents.');
+            }
+            if ($role === 'admin') { $orgId = null; $clubId = null; $deptId = null; }
 
-            } elseif ($role === 'organizer') {
-                $orgId = (int) ($input['orgId'] ?? $current['org_id'] ?? 0);
-                $pdo->prepare("
-                    UPDATE users SET role=:role, dept_id=:dept_id, org_id=:org_id, club_id=NULL WHERE user_id=:user_id
-                ")->execute(['role'=>$role,'dept_id'=>$deptId?:null,'org_id'=>$orgId?:null,'user_id'=>$userId]);
+            $pdo->beginTransaction();
 
-            } elseif ($role === 'admin') {
-                $pdo->prepare("
-                    UPDATE users SET role=:role, dept_id=:dept_id, org_id=NULL, club_id=NULL WHERE user_id=:user_id
-                ")->execute(['role'=>$role,'dept_id'=>$deptId?:null,'user_id'=>$userId]);
+            // ── Move the profile row when the role changes so every page
+            //    still finds the user's name/photo in the table it expects.
+            $oldRole = $target['role'];
+            if ($oldRole !== $role) {
+                $src = null;
+                if ($oldRole === 'student') {
+                    $q = $pdo->prepare("SELECT first_name, middle_name, last_name, student_number, year_level, section, phone, profile_image FROM profiles WHERE user_id = ?");
+                } else {
+                    $q = $pdo->prepare("SELECT first_name, middle_name, last_name, student_number, year_level, section, phone, profile_image FROM organizer WHERE user_id = ?");
+                }
+                $q->execute([$userId]);
+                $src = $q->fetch(PDO::FETCH_ASSOC) ?: [
+                    'first_name' => '', 'middle_name' => '', 'last_name' => '', 'student_number' => null,
+                    'year_level' => '', 'section' => '', 'phone' => null, 'profile_image' => null,
+                ];
+
+                if ($role === 'organizer') {
+                    $pdo->prepare("
+                        INSERT INTO organizer (user_id, first_name, middle_name, last_name, student_number, year_level, section, position, phone, profile_image)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?)
+                    ")->execute([$userId, $src['first_name'], $src['middle_name'] ?? '', $src['last_name'], null,
+                                 $src['year_level'] ?? '', $src['section'] ?? '', $src['phone'] ?? '', $src['profile_image'] ?? '']);
+                    $pdo->prepare("DELETE FROM profiles WHERE user_id = ?")->execute([$userId]);
+                    // student number is unique across both tables — move it after the old row is gone
+                    if (!empty($src['student_number'])) {
+                        $pdo->prepare("UPDATE organizer SET student_number = ? WHERE user_id = ?")->execute([$src['student_number'], $userId]);
+                    }
+                } elseif ($role === 'student') {
+                    $pdo->prepare("DELETE FROM organizer WHERE user_id = ?")->execute([$userId]);
+                    $pdo->prepare("
+                        INSERT INTO profiles (user_id, first_name, middle_name, last_name, student_number, year_level, section, phone, profile_image)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ")->execute([$userId, $src['first_name'], $src['middle_name'] ?? '', $src['last_name'], $src['student_number'],
+                                 $src['year_level'], $src['section'], $src['phone'], $src['profile_image']]);
+                    $pdo->prepare("INSERT IGNORE INTO student_qr_codes (user_id, qr_value) VALUES (?, ?)")
+                        ->execute([$userId, 'USER_' . $userId . '_' . bin2hex(random_bytes(12))]);
+                } else { // → admin
+                    $pdo->prepare("
+                        INSERT INTO admin (user_id, first_name, middle_name, last_name, phone, profile_image)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                    ")->execute([$userId, $src['first_name'], $src['middle_name'] ?? '', $src['last_name'], $src['phone'], $src['profile_image'] ?? '']);
+                    $pdo->prepare("DELETE FROM profiles WHERE user_id = ?")->execute([$userId]);
+                    $pdo->prepare("DELETE FROM organizer WHERE user_id = ?")->execute([$userId]);
+                }
             }
 
+            $pdo->prepare("
+                UPDATE users SET role = :role, email = :email, dept_id = :dept_id, org_id = :org_id, club_id = :club_id
+                WHERE user_id = :user_id
+            ")->execute([
+                'role' => $role, 'email' => $email, 'dept_id' => $deptId,
+                'org_id' => $orgId, 'club_id' => $clubId, 'user_id' => $userId,
+            ]);
+
+            $pdo->commit();
             echo json_encode(['success' => true]);
             exit();
         }
 
+        $fail('Unknown action.');
+
     } catch (PDOException $e) {
-        echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        echo json_encode(['success' => false, 'message' => sems_db_error($e, 'The change could not be saved.')]);
         exit();
     }
-
-    exit();
 }
 
 // ── FETCH ADMIN PROFILE DATA ──────────────────────────────────
@@ -368,7 +450,7 @@ $archivedJson = json_encode($archivedUsers ?: [], JSON_HEX_TAG | JSON_HEX_APOS |
 
                 <div class="flex items-center gap-3 pl-4 border-l border-gray-200 dark:border-slate-700">
                     <div class="hidden md:block text-right">
-                        <p class="text-sm font-semibold text-slate-900 dark:text-white leading-none"><?= $adminFullName ?></p>
+                        <p class="text-sm font-semibold text-slate-900 dark:text-white leading-none"><?= htmlspecialchars($adminFullName) ?></p>
                         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Administrator</p>
                     </div>
                     <div class="relative group cursor-pointer">

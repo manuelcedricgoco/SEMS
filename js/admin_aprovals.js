@@ -148,7 +148,7 @@ function render() {
                 <span class="flex-shrink-0 px-2.5 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400">Pending</span>
             </div>
 
-            <div class="flex items-center gap-4 mb-4 text-xs text-slate-500 dark:text-slate-400">
+            <div class="flex flex-wrap items-center gap-x-4 gap-y-1 mb-4 text-xs text-slate-500 dark:text-slate-400">
                 <span class="flex items-center gap-1"><i class="fas fa-calendar text-[10px] text-blue-400"></i> ${date}</span>
                 <span class="flex items-center gap-1"><i class="fas fa-clock text-[10px] text-purple-400"></i> ${time}</span>
             </div>

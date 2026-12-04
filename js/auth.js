@@ -9,7 +9,7 @@
 //   }
 //
 // Real-time dropdown sync:
-//   Polls /api/get_dropdown_data.php every POLL_INTERVAL ms.
+//   Polls /includes/get_dropdown_data.php every POLL_INTERVAL ms.
 //   On change the dropdowns are diff-merged — selections that
 //   still exist in the updated list are preserved; removed
 //   items are deselected gracefully with a user notice.
@@ -37,7 +37,7 @@
     const MAX_REMEMBERED  = 5;
 
     const POLL_INTERVAL   = 30_000;           // 30 s between polls
-    const POLL_ENDPOINT   = "/api/get_dropdown_data.php";
+    const POLL_ENDPOINT   = "/includes/get_dropdown_data.php";
 
     // Student number: YY-N-NNNNN  e.g. 24-1-05560
     const SNUM_REGEX  = /^\d{2}-\d{1}-\d{5}$/;
@@ -1038,6 +1038,15 @@ shortName + '</span><br><small>Click to change &nbsp;·&nbsp; face must be clear
                         hint.scrollIntoView({ behavior: "smooth", block: "center" });
                         return;
                     }
+                }
+                // Enforce the password checklist shown on the form (the server checks it too).
+                const pw = (registerForm.querySelector('input[name="password"]') || {}).value || "";
+                if (pw.length < 8 || !/[@#_%$!]/.test(pw) || !/[A-Z]/.test(pw) || !/[0-9]/.test(pw)) {
+                    e.preventDefault();
+                    const req = document.getElementById("req-len");
+                    if (req) req.scrollIntoView({ behavior: "smooth", block: "center" });
+                    checkPasswordStrength(pw);
+                    return;
                 }
                 if (this.checkValidity()) {
                     document.getElementById("pageLoader").classList.add("active");

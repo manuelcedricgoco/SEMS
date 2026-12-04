@@ -4,8 +4,9 @@
  *  student_event.php — SEMS (Redesigned)
  * ============================================================
  */
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
+require_once __DIR__ . '/../includes/event_helpers.php';
 
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'student') {
     header("Location: ../includes/auth.php?error=unauthorized");
@@ -25,23 +26,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['event_id'])) {
     $reg_event_id = (int) $_POST['event_id'];
     if ($reg_event_id) {
         try {
+            // Same eligibility rules as the event list (server-side, so a
+            // student cannot register for a hidden/restricted/archived event
+            // by posting an arbitrary event_id).
+            $me = $pdo->prepare("SELECT dept_id, org_id, club_id FROM users WHERE user_id = ?");
+            $me->execute([$uid]);
+            $meRow = $me->fetch(PDO::FETCH_ASSOC) ?: [];
+
+            $pdo->beginTransaction();
             $evChk = $pdo->prepare("
-                SELECT e.event_id, v.capacity,
-                       (SELECT COUNT(*) FROM registrations r2 WHERE r2.event_id = e.event_id) AS registered_count
-                FROM events e JOIN venues v ON e.venue_id = v.venue_id
-                WHERE e.event_id = :eid AND e.status = 'approved' AND e.end_datetime >= NOW()
+                SELECT e.event_id, e.org_id, e.club_id, e.dept_id, e.is_restricted, o.scope AS org_scope, v.capacity,
+                       (SELECT GROUP_CONCAT(DISTINCT ed.dept_id) FROM event_departments ed WHERE ed.event_id = e.event_id) AS required_dept_ids
+                FROM events e
+                JOIN venues v ON e.venue_id = v.venue_id
+                LEFT JOIN organizations o ON e.org_id = o.org_id
+                WHERE e.event_id = :eid AND e.status = 'approved' AND e.deleted_at IS NULL AND e.end_datetime >= NOW()
+                FOR UPDATE
             ");
             $evChk->execute(['eid' => $reg_event_id]);
             $evRow = $evChk->fetch(PDO::FETCH_ASSOC);
-            if (!$evRow) { header("Location: student_event.php?error=1"); exit(); }
-            if ($evRow['capacity'] > 0 && $evRow['registered_count'] >= $evRow['capacity']) { header("Location: student_event.php?error=full"); exit(); }
+
+            $access = $evRow ? sems_student_event_access(
+                $evRow,
+                !empty($meRow['dept_id']) ? (int) $meRow['dept_id'] : null,
+                !empty($meRow['org_id'])  ? (int) $meRow['org_id']  : null,
+                !empty($meRow['club_id']) ? (int) $meRow['club_id'] : null
+            ) : ['visible' => false];
+
+            if (!$evRow || !$access['visible']) { $pdo->rollBack(); header("Location: student_event.php?error=1"); exit(); }
+
             $dupChk = $pdo->prepare("SELECT COUNT(*) FROM registrations WHERE user_id = :uid AND event_id = :eid");
             $dupChk->execute(['uid' => $uid, 'eid' => $reg_event_id]);
-            if ($dupChk->fetchColumn() > 0) { header("Location: student_event.php?error=duplicate"); exit(); }
+            if ($dupChk->fetchColumn() > 0) { $pdo->rollBack(); header("Location: student_event.php?error=duplicate"); exit(); }
+
+            // Capacity re-checked inside the transaction (row lock above) to avoid overbooking.
+            $cnt = $pdo->prepare("SELECT COUNT(*) FROM registrations WHERE event_id = ?");
+            $cnt->execute([$reg_event_id]);
+            if ((int) $evRow['capacity'] > 0 && (int) $cnt->fetchColumn() >= (int) $evRow['capacity']) {
+                $pdo->rollBack(); header("Location: student_event.php?error=full"); exit();
+            }
+
             $ins = $pdo->prepare("INSERT INTO registrations (event_id, user_id) VALUES (:eid, :uid)");
             $ins->execute(['eid' => $reg_event_id, 'uid' => $uid]);
+            $pdo->commit();
             header("Location: student_event.php?registered=1"); exit();
         } catch (PDOException $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            sems_db_error($e);
             header("Location: student_event.php?error=1"); exit();
         }
     }
@@ -121,7 +152,7 @@ LEFT JOIN profiles p ON u.user_id = p.user_id
 LEFT JOIN organizations o ON e.org_id = o.org_id
 LEFT JOIN clubs c ON e.club_id = c.club_id
 LEFT JOIN (SELECT event_id, GROUP_CONCAT(DISTINCT dept_id) AS required_dept_ids FROM event_departments GROUP BY event_id) dept_data ON e.event_id = dept_data.event_id
-WHERE e.status = 'approved' AND e.end_datetime >= NOW()
+WHERE e.status = 'approved' AND e.deleted_at IS NULL AND e.end_datetime >= NOW()
 ORDER BY e.start_datetime ASC
 ";
 try { $stmt = $pdo->query($sql); $allEvents = $stmt->fetchAll(PDO::FETCH_ASSOC); }
@@ -130,74 +161,16 @@ catch (PDOException $e) { error_log("Event fetch failed: ".$e->getMessage()); $a
 // ── FILTER, AUTO-REGISTER, CLASSIFY ───────────────────────────
 $events = [];
 foreach ($allEvents as $row) {
-    $evOrgId    = !empty($row['org_id'])   ? (int)$row['org_id']   : null;
-    $evClubId   = !empty($row['club_id'])  ? (int)$row['club_id']  : null;
-    $evDeptId   = !empty($row['dept_id'])  ? (int)$row['dept_id']  : null;
-    $evOrgScope = $row['org_scope'] ?? null;
-
-    // Pre-parse required dept IDs once — used in both visibility and isRequired checks
-    $requiredDepts = !empty($row['required_dept_ids'])
-        ? array_map('intval', explode(',', $row['required_dept_ids']))
-        : [];
-
-    // ── VISIBILITY GATE ───────────────────────────────────────────────────────
-    // Determines whether this student can see this event.
-    // FIX: org branch now also checks club_id so that events created under an
-    // org but targeted at a specific club are not invisible to club members.
-    // ─────────────────────────────────────────────────────────────────────────
-    $visible = false;
-
-    if ($evOrgId !== null) {
-        if ($evOrgScope === 'all') {
-            // SSG / LSC school-wide — every student sees it
-            $visible = true;
-        } elseif ($evOrgScope === 'dept') {
-            // Dept-scoped org event — student must be in the matching dept
-            $deptMatch = $studentDept !== null
-                && (($evDeptId !== null && $evDeptId === $studentDept)
-                    || in_array($studentDept, $requiredDepts, true));
-            $visible = $deptMatch;
-        } else {
-            // Org-scoped event — grant access if student is in the org OR
-            // if the event is also tagged with the student's club.
-            // This is the key fix: previously only orgMatch was checked,
-            // so club members whose events had an org_id were always skipped.
-            $orgMatch  = ($studentOrg  !== null && $studentOrg  === $evOrgId);
-            $clubMatch = ($evClubId    !== null && $studentClub !== null
-                          && $studentClub === $evClubId);
-            $visible   = $orgMatch || $clubMatch;
-        }
-    } elseif ($evClubId !== null) {
-        // Pure club event (no org_id) — only that club's members
-        $visible = ($studentClub !== null && $studentClub === $evClubId);
-    } else {
-        // Dept / general event (no org, no club)
-        if ($evDeptId !== null) {
-            $visible = ($studentDept !== null && $studentDept === $evDeptId);
-        } elseif (!empty($requiredDepts)) {
-            $visible = ($studentDept !== null && in_array($studentDept, $requiredDepts, true));
-        } else {
-            // No affiliation restriction at all — everyone can see it
-            $visible = true;
-        }
-    }
-
-    if (!$visible) continue;
+    // Visibility + "required" rules live in includes/event_helpers.php so the
+    // list, the registration handler and the approval auto-registration agree.
+    $access = sems_student_event_access($row, $studentDept, $studentOrg, $studentClub);
+    if (!$access['visible']) continue;
+    $isRequired = $access['required'];
 
     // ── REGISTRATION STATE ────────────────────────────────────────────────────
     $stmt2 = $pdo->prepare("SELECT COUNT(*) FROM registrations WHERE user_id = :uid AND event_id = :eid");
     $stmt2->execute(['uid' => $uid, 'eid' => $row['event_id']]);
     $joined = $stmt2->fetchColumn() > 0;
-
-    // ── REQUIRED FLAG — covers dept AND club membership ───────────────────────
-    // FIX: previously only checked dept membership, so club events marked
-    // is_restricted=1 were pruned for club members too. Now club match is
-    // also sufficient to mark an event as required/permitted.
-    $isRequired = ($studentDept !== null && in_array($studentDept, $requiredDepts, true))
-               || ($studentClub !== null && $evClubId !== null && $studentClub === $evClubId);
-
-    // Restricted events are only visible to required members
-    if (!empty($row['is_restricted']) && (int)$row['is_restricted'] === 1 && !$isRequired) continue;
 
     $isFull = ($row['capacity'] > 0 && $row['registered_count'] >= $row['capacity']);
 

@@ -4,7 +4,7 @@
  * Marks one or all notifications as read for the logged-in student.
  * Called via fetch() POST from all student pages.
  * ============================================================================= */
-session_start();
+require_once __DIR__ . '/security.php';
 $pdo = require_once 'db.php';
 
 header('Content-Type: application/json');

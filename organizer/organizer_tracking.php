@@ -5,7 +5,7 @@
  * ============================================================================= */
 
 // ─── SESSION AT DATABASE ───────────────────────────────────────────────────────
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 // ─── GUARD ────────────────────────────────────────────────────────────────────
@@ -158,19 +158,12 @@ $myEvents = $stmt->fetchColumn();
  * time via the event_visibility_guard below, so they reappear automatically
  * if the event is later un-archived or re-approved by the admin.
  * ============================================================================= */
-try {
-    // 1. Orphaned registrations — event row no longer exists
-    $pdo->exec("DELETE FROM registrations WHERE NOT EXISTS (
-        SELECT 1 FROM events e WHERE e.event_id = registrations.event_id
-    )");
-} catch (Exception $e) {}
-
-try {
-    // 2. Rejected events — permanent refusal; safe to purge
-    $pdo->exec("DELETE r FROM registrations r
-                JOIN events e ON r.event_id = e.event_id
-                WHERE e.status = 'rejected'");
-} catch (Exception $e) {}
+// The former page-load purge (DELETE of orphaned / rejected-event registrations)
+// was removed: it ran a global, destructive write on every GET by any organizer.
+// Orphans cannot exist (registrations.event_id is ON DELETE CASCADE), rejected
+// events never receive registrations (they are only created for approved events,
+// and approval only acts on pending events), and every query below already hides
+// such rows through EVENT_VISIBILITY_GUARD.
 
 /* =============================================================================
  * event_visibility_guard

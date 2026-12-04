@@ -44,8 +44,8 @@
  *      <docroot>/uploads/chat/
  * ============================================================ */
 
-session_start();
-$pdo = require_once 'db.php';
+require_once __DIR__ . '/security.php';
+$pdo = require_once __DIR__ . '/db.php';
 
 header('Content-Type: application/json; charset=utf-8');
 
@@ -58,6 +58,13 @@ if (!isset($_SESSION['user_id'], $_SESSION['role'])) {
 
 $uid  = (int) $_SESSION['user_id'];
 $role = $_SESSION['role']; // 'student' | 'organizer'
+
+// This API is only for student <-> organizer chat.
+if (!in_array($role, ['student', 'organizer'], true)) {
+    http_response_code(403);
+    echo json_encode(['ok' => false, 'error' => 'Forbidden']);
+    exit();
+}
 
 $action = trim($_POST['action'] ?? $_GET['action'] ?? '');
 
@@ -396,43 +403,13 @@ if ($action === 'send_message') {
     $fileSize = null;
 
     if (!empty($_FILES['attachment']['tmp_name'])) {
-        $file    = $_FILES['attachment'];
-        $tmpPath = $file['tmp_name'];
-        $size    = (int)$file['size'];
-
-        if ($size > 20 * 1024 * 1024) api_err('File too large (max 20 MB)');
-
-        $finfo    = new finfo(FILEINFO_MIME_TYPE);
-        $mimeType = $finfo->file($tmpPath);
-
-        $allowedMimes = [
-            'image/jpeg', 'image/png', 'image/gif', 'image/webp',
-            'application/pdf',
-            'application/msword',
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-            'application/vnd.ms-excel',
-            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'application/vnd.ms-powerpoint',
-            'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-            'application/zip', 'application/x-zip-compressed',
-            'text/plain',
-        ];
-        if (!in_array($mimeType, $allowedMimes, true)) api_err('File type not allowed');
-
-        $origName = basename($file['name']);
-        $ext      = strtolower(pathinfo($origName, PATHINFO_EXTENSION));
-        $safeBase = preg_replace('/[^a-z0-9_\-]/i', '_', pathinfo($origName, PATHINFO_FILENAME));
-        $newName  = uniqid('chat_', true) . '_' . $safeBase . '.' . $ext;
-
-        $uploadDir = $_SERVER['DOCUMENT_ROOT'] . '/uploads/chat/';
-        if (!is_dir($uploadDir)) mkdir($uploadDir, 0755, true);
-
-        if (!move_uploaded_file($tmpPath, $uploadDir . $newName)) api_err('File upload failed');
-
-        $fileUrl  = '/uploads/chat/' . $newName;
-        $fileName = $origName;
-        $fileType = $mimeType;
-        $fileSize = $size;
+        // Type is detected server-side and the stored extension is derived from
+        // it (never from the client file name) so no HTML/PHP can be planted.
+        $stored   = sems_store_chat_attachment($_FILES['attachment'], 'chat_', 'api_err');
+        $fileUrl  = $stored['url'];
+        $fileName = $stored['name'];
+        $fileType = $stored['type'];
+        $fileSize = $stored['size'];
     }
 
     if ($message === '' && !$fileUrl) api_err('Empty message');

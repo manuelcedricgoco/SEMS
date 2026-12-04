@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once __DIR__ . '/security.php';
 
 // ===============================
 // ✅ DESTROY ALL SESSION DATA
@@ -30,5 +30,5 @@ if (ini_get("session.use_cookies")) {
 // ===============================
 // ✅ REDIRECT TO LOGIN PAGE
 // ===============================
-header("Location: auth.php"); // 🔁 change if your login page is different
+header("Location: /includes/auth.php");
 exit;

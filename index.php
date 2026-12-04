@@ -9,7 +9,7 @@
 
 // --- Simulan ang session (para malaman kung may naka-login na
 //     at magamit sa ibang bahagi ng system kung kinakailangan)
-Session_start();
+require_once __DIR__ . '/includes/security.php';
 ?>
 <!DOCTYPE html>
 <html lang="en" class="scroll-smooth">

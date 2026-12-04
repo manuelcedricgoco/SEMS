@@ -10,7 +10,7 @@
 // Purpose: Simulan ang session para ma-access ang login data, then i-verify kung
 //          naka-login ang user at kung admin ang role niya.
 // ═══════════════════════════════════════════════════════════════════════════════
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 
 $pdo = require_once '../includes/db.php';
 
@@ -398,12 +398,12 @@ while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
                 <!-- Admin Profile Widget -->
                 <div class="flex items-center gap-3 pl-4 border-l border-gray-200 dark:border-slate-700">
                     <div class="hidden md:block text-right">
-                        <p class="text-sm font-semibold text-slate-900 dark:text-white leading-none"><?= $adminFullName ?></p>
+                        <p class="text-sm font-semibold text-slate-900 dark:text-white leading-none"><?= htmlspecialchars($adminFullName) ?></p>
                         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Administrator</p>
                     </div>
                     <div class="relative cursor-pointer">
     <?php if ($adminAvatar): ?>
-        <img src="<?= $adminAvatar ?>" alt="<?= $adminFullName ?>"
+        <img src="<?= $adminAvatar ?>" alt="<?= htmlspecialchars($adminFullName) ?>"
             class="w-10 h-10 rounded-full object-cover border-2 border-white dark:border-slate-600 shadow-md">
     <?php else: ?>
         <div class="w-10 h-10 rounded-full bg-gradient-to-br from-primary-500 to-primary-600 flex items-center justify-center text-white text-sm font-bold shadow-md">

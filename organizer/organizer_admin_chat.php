@@ -3,7 +3,7 @@
  *  organizer/organizer_admin_chat.php
  *  Organizer ↔ Admin Messenger (organizer's view)
  * ============================================================ */
-session_start();
+require_once __DIR__ . '/../includes/security.php';
 $pdo = require_once '../includes/db.php';
 
 if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'organizer') {

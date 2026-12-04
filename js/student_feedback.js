@@ -104,6 +104,13 @@ function submitFeedback() {
         return;
     }
 
+    const unrated = Array.from(document.querySelectorAll('.rating-select')).filter(s => !s.value);
+    if (unrated.length) {
+        showToast('Please rate every category before submitting.', 'error');
+        unrated[0].closest('.rating-card, .cat-card, div')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+    }
+
     submitBtn.disabled = true;
     submitBtn.innerHTML = '<i data-lucide="loader-2" style="width:14px;height:14px;animation:spin .7s linear infinite;"></i> Submitting…';
     lucide.createIcons();
